@@ -27,12 +27,12 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import androidx.core.app.ActivityCompat
@@ -59,7 +59,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var status: TextView
     private lateinit var songAdapter: SongAdapter
-    private lateinit var navBar: com.google.android.material.navigation.NavigationBarView
+    private lateinit var navBar: com.google.android.material.bottomnavigation.BottomNavigationView
     private var currentPage = 0
     private lateinit var titleIn: EditText
     private lateinit var artistIn: EditText

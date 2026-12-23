@@ -78,21 +78,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun field(hint: String): EditText = EditText(this).apply {
-        this.hint = hint; textSize = 16f; setTextColor(ink)
+        this.hint = hint; textSize = 17f; setTextColor(ink)
         background = GradientDrawable().apply {
             setColor(Color.parseColor("#FFF5F8")); cornerRadius = 32f
             setStroke(2, Color.parseColor("#F8BBD0"))
         }
-        setPadding(36, 28, 36, 28)
+        setPadding(40, 36, 40, 36)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 20) }
     }
 
     private fun pillButton(text: String, color: Int): Button = Button(this).apply {
-        this.text = text; textSize = 16f; setTextColor(Color.WHITE)
+        this.text = text; textSize = 18f; setTextColor(Color.WHITE)
         typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
         background = GradientDrawable().apply { setColor(color); cornerRadius = 999f }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 8, 0, 8) }
-        setPadding(0, 32, 0, 32)
+        setPadding(0, 44, 0, 44)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

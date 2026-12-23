@@ -8,7 +8,7 @@
     <!-- Android 9 以下把 .lrc 存進 Download 用；10+ 走 MediaStore 不需此權限 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
-    <application android:label="音樂標籤" android:theme="@style/Theme.MusicTag" android:requestLegacyExternalStorage="true">
+    <application android:label="音樂標籤" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/Theme.MusicTag" android:requestLegacyExternalStorage="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -349,7 +349,7 @@ class MainActivity : AppCompatActivity() {
                     "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > ${getSharedPreferences("musictag", MODE_PRIVATE).getInt("min_sec", 30) * 1000}", null,
                     "${MediaStore.Audio.Media.TITLE} ASC"
                 )?.use { c ->
-                    while (c.moveToNext() && list.size < 2000) {
+                    while (c.moveToNext()) {  // 不設上限，掃全部
                         list.add(Song(c.getLong(0), c.getString(1) ?: "",
                             c.getString(2) ?: "", c.getString(3) ?: "",
                             c.getString(4) ?: ""))

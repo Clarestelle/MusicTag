@@ -36,7 +36,11 @@ import java.util.concurrent.TimeUnit
 /** 音樂標籤（重寫版）：歌曲列表 → 多源搜尋標籤/歌詞/封面 → 寫回原檔案 */
 class MainActivity : AppCompatActivity() {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+        .dispatcher(okhttp3.Dispatcher().apply {
+            maxRequests = 32; maxRequestsPerHost = 16
+        }).build()
+    private val fetchCache = java.util.concurrent.ConcurrentHashMap<String, Result>()
 
     private lateinit var status: TextView
     private lateinit var songList: LinearLayout
@@ -574,45 +578,50 @@ class MainActivity : AppCompatActivity() {
         status.text = "批次補標籤中… 共 ${localSongs.size} 首 ✨"
         CoroutineScope(Dispatchers.Main).launch {
             var done = 0; var ok = 0
-            for (song in localSongs) {
-                val uri = ContentUris.withAppendedId(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
-                val success = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val r = fetchSources(song.title, song.artist)
-                        if (r.sources.isEmpty()) return@runCatching false
-                        val tmp = File(cacheDir, "batch.mp3")
-                        contentResolver.openInputStream(uri)?.use { input ->
-                            tmp.outputStream().use { input.copyTo(it) }
-                        } ?: return@runCatching false
-                        val audio = AudioFileIO.read(tmp)
-                        val tag = audio.tagOrCreateAndSetDefault
-                        val complete = tag.getFirst(FieldKey.TITLE).isNotEmpty() &&
-                            tag.getFirst(FieldKey.ARTIST).isNotEmpty() &&
-                            tag.getFirst(FieldKey.ALBUM).isNotEmpty() &&
-                            tag.firstArtwork != null
-                        if (complete) return@runCatching true
-                        if (r.title.isNotEmpty()) tag.setField(FieldKey.TITLE, r.title)
-                        if (r.artist.isNotEmpty()) tag.setField(FieldKey.ARTIST, r.artist)
-                        if (r.album.isNotEmpty()) tag.setField(FieldKey.ALBUM, r.album)
-                        if (r.year.isNotEmpty()) tag.setField(FieldKey.YEAR, r.year)
-                        if (r.genre.isNotEmpty()) tag.setField(FieldKey.GENRE, r.genre)
-                        r.cover?.let { bytes ->
-                            val img = File(cacheDir, "cover.jpg").apply { writeBytes(bytes) }
-                            tag.deleteArtworkField()
-                            tag.setField(ArtworkFactory.createArtworkFromFile(img))
-                        }
-                        audio.commit()
-                        contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                            tmp.inputStream().use { it.copyTo(out) }
-                        } ?: return@runCatching false
-                        if (r.lyrics.isNotEmpty())
-                            saveLyricsLrc(song.fileName.substringBeforeLast('.')
-                                .ifEmpty { song.title.ifEmpty { r.title } }, r.lyrics)
-                        true
-                    }.getOrDefault(false)
-                }
-                done++; if (success) ok++
+            for (chunk in localSongs.chunked(6)) {
+                val results = chunk.map { song ->
+                    async(Dispatchers.IO) {
+                        val uri = ContentUris.withAppendedId(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
+                        runCatching {
+                            val tmp = File(cacheDir, "batch-${song.id}.mp3")
+                            contentResolver.openInputStream(uri)?.use { input ->
+                                tmp.outputStream().use { input.copyTo(it) }
+                            } ?: return@runCatching false
+                            val audio = AudioFileIO.read(tmp)
+                            val tag = audio.tagOrCreateAndSetDefault
+                            val complete = tag.getFirst(FieldKey.TITLE).isNotEmpty() &&
+                                tag.getFirst(FieldKey.ARTIST).isNotEmpty() &&
+                                tag.getFirst(FieldKey.ALBUM).isNotEmpty() &&
+                                tag.firstArtwork != null
+                            if (complete) { tmp.delete(); return@runCatching true }
+                            val r = fetchSources(song.title, song.artist)
+                            if (r.sources.isEmpty()) { tmp.delete(); return@runCatching false }
+                            if (r.title.isNotEmpty()) tag.setField(FieldKey.TITLE, r.title)
+                            if (r.artist.isNotEmpty()) tag.setField(FieldKey.ARTIST, r.artist)
+                            if (r.album.isNotEmpty()) tag.setField(FieldKey.ALBUM, r.album)
+                            if (r.year.isNotEmpty()) tag.setField(FieldKey.YEAR, r.year)
+                            if (r.genre.isNotEmpty()) tag.setField(FieldKey.GENRE, r.genre)
+                            r.cover?.let { bytes ->
+                                val img = File(cacheDir, "cover-${song.id}.jpg")
+                                    .apply { writeBytes(bytes) }
+                                tag.deleteArtworkField()
+                                tag.setField(ArtworkFactory.createArtworkFromFile(img))
+                                img.delete()
+                            }
+                            audio.commit()
+                            contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                                tmp.inputStream().use { it.copyTo(out) }
+                            } ?: return@runCatching false
+                            tmp.delete()
+                            if (r.lyrics.isNotEmpty())
+                                saveLyricsLrc(song.fileName.substringBeforeLast('.')
+                                    .ifEmpty { song.title.ifEmpty { r.title } }, r.lyrics)
+                            true
+                        }.getOrDefault(false)
+                    }
+                }.awaitAll()
+                done += results.size; ok += results.count { it }
                 status.text = "批次補標籤中… $done/${localSongs.size}（成功 $ok）✨"
             }
             status.text = "批次完成 ✅ 成功 $ok/${localSongs.size}，歌詞在 Download/${lyricsDir()} 🎤"
@@ -624,21 +633,62 @@ class MainActivity : AppCompatActivity() {
         if (localSongs.isEmpty()) { status.text = "先掃描本機音樂 🎧"; return }
         status.text = "批次匹配歌詞中… 共 ${localSongs.size} 首 🎤"
         CoroutineScope(Dispatchers.Main).launch {
+            val existing = withContext(Dispatchers.IO) { existingLyricsNames() }
             var done = 0; var ok = 0
-            for (song in localSongs) {
-                val got = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val r = fetchSources(song.title, song.artist)
-                        if (r.lyrics.isEmpty()) false
-                        else saveLyricsLrc(song.fileName.substringBeforeLast('.')
-                            .ifEmpty { song.title }, r.lyrics) != null
-                    }.getOrDefault(false)
-                }
-                done++; if (got) ok++
+            for (chunk in localSongs.chunked(8)) {
+                val results = chunk.map { song ->
+                    async(Dispatchers.IO) {
+                        runCatching {
+                            val base = song.fileName.substringBeforeLast('.')
+                                .ifEmpty { song.title }
+                            if (base in existing) return@runCatching true
+                            val lyrics = fetchLyrics(song.title, song.artist)
+                            if (lyrics.isEmpty()) false
+                            else saveLyricsLrc(base, lyrics) != null
+                        }.getOrDefault(false)
+                    }
+                }.awaitAll()
+                done += results.size; ok += results.count { it }
                 status.text = "批次匹配歌詞中… $done/${localSongs.size}（成功 $ok）🎤"
             }
             status.text = "歌詞批次完成 ✅ 成功 $ok/${localSongs.size}，在 Download/${lyricsDir()} 🎤"
         }
+    }
+
+    private fun existingLyricsNames(): Set<String> {
+        if (Build.VERSION.SDK_INT < 29) return emptySet()
+        val names = mutableSetOf<String>()
+        runCatching {
+            contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+                "${MediaStore.Downloads.RELATIVE_PATH} = ?",
+                arrayOf("Download/${lyricsDir()}/"), null)?.use { c ->
+                while (c.moveToNext()) c.getString(0)?.let {
+                    names.add(it.removeSuffix(".lrc")) }
+            }
+        }
+        return names
+    }
+
+    /** 只抓歌詞（LRCLIB 優先、lyrics.ovh 兜底），批次歌詞不用等標籤源 */
+    private fun fetchLyrics(title: String, artist: String): String {
+        var lyrics = ""
+        runCatching {
+            val t = URLEncoder.encode(title, "UTF-8")
+            val a = URLEncoder.encode(artist, "UTF-8")
+            val arr = JSONArray(get("https://lrclib.net/api/search?track_name=$t&artist_name=$a"))
+            if (arr.length() > 0) {
+                val o = arr.getJSONObject(0)
+                lyrics = toTrad(o.optString("syncedLyrics").ifEmpty { o.optString("plainLyrics") })
+            }
+        }
+        if (lyrics.isEmpty()) runCatching {
+            val a = URLEncoder.encode(artist, "UTF-8")
+            val t = URLEncoder.encode(title, "UTF-8")
+            lyrics = toTrad(JSONObject(get("https://api.lyrics.ovh/v1/$a/$t"))
+                .optString("lyrics"))
+        }
+        return lyrics
     }
 
     data class Song(val id: Long, val title: String, val artist: String,
@@ -655,7 +705,10 @@ class MainActivity : AppCompatActivity() {
                       val sources: MutableList<String> = mutableListOf())
 
     private fun fetchSources(title: String, artist: String): Result {
+        fetchCache["$title|$artist"]?.let { return it }
         val r = Result()
+        val lyricsFuture = java.util.concurrent.CompletableFuture.supplyAsync {
+            fetchLyrics(title, artist) }
         val q = URLEncoder.encode("$title $artist", "UTF-8")
         runCatching {
             val arr = JSONObject(get("https://itunes.apple.com/search?term=$q&media=music&limit=1&country=TW&lang=zh_tw"))
@@ -704,23 +757,10 @@ class MainActivity : AppCompatActivity() {
                 r.sources.add("MusicBrainz")
             }
         }
-        runCatching {
-            val t = URLEncoder.encode(r.title.ifEmpty { title }, "UTF-8")
-            val a = URLEncoder.encode(r.artist.ifEmpty { artist }, "UTF-8")
-            val arr = JSONArray(get("https://lrclib.net/api/search?track_name=$t&artist_name=$a"))
-            if (arr.length() > 0) {
-                val o = arr.getJSONObject(0)
-                r.lyrics = o.optString("syncedLyrics").ifEmpty { o.optString("plainLyrics") }
-                if (r.lyrics.isNotEmpty()) r.sources.add("LRCLIB")
-            }
-        }
-        if (r.lyrics.isEmpty()) runCatching {
-            val a = URLEncoder.encode(r.artist.ifEmpty { artist }, "UTF-8")
-            val t = URLEncoder.encode(r.title.ifEmpty { title }, "UTF-8")
-            val o = JSONObject(get("https://api.lyrics.ovh/v1/$a/$t"))
-            r.lyrics = toTrad(o.optString("lyrics"))
-            if (r.lyrics.isNotEmpty()) r.sources.add("lyrics.ovh")
-        }
+        r.lyrics = runCatching {
+            lyricsFuture.get(15, TimeUnit.SECONDS) }.getOrDefault("")
+        if (r.lyrics.isNotEmpty()) r.sources.add("LRCLIB")
+        if (r.sources.isNotEmpty()) fetchCache["$title|$artist"] = r
         return r
     }
 

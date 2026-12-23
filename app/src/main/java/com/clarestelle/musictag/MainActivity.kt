@@ -49,6 +49,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var lyricsIn: EditText
     private lateinit var coverView: ImageView
     private lateinit var candidateList: LinearLayout
+    private var pageSongs: android.view.View? = null
+    private var pageEdit: android.view.View? = null
     private var localSongs: List<Triple<Long, String, String>> = emptyList()
 
     private var pickedFile: File? = null
@@ -123,7 +125,7 @@ class MainActivity : AppCompatActivity() {
         listCard.addView(scanBtn); listCard.addView(batchBtn); listCard.addView(songList)
         batchBtn.setOnClickListener { batchTag() }
         root.addView(listCard)
-        listCard.tag = "page_songs"
+        pageSongs = listCard
 
         val editCard = card()
         editCard.addView(heading("💖 編輯標籤"))
@@ -155,7 +157,7 @@ class MainActivity : AppCompatActivity() {
         editCard.addView(candidateList)
         editCard.addView(lyricsIn); editCard.addView(saveBtn)
         root.addView(editCard)
-        editCard.tag = "page_edit"; editCard.visibility = android.view.View.GONE
+        pageEdit = editCard; editCard.visibility = android.view.View.GONE
         val tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun tab(label: String, showEdit: Boolean): Button = Button(this).apply {
             text = label; textSize = 18f; isAllCaps = false
@@ -276,8 +278,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) }
                     setOnClickListener {
-                        (root.findViewWithTag<android.view.View>("page_edit"))?.visibility = android.view.View.VISIBLE
-                        (root.findViewWithTag<android.view.View>("page_songs"))?.visibility = android.view.View.GONE
+                        pageEdit?.visibility = android.view.View.VISIBLE; pageSongs?.visibility = android.view.View.GONE
                         val uri = ContentUris.withAppendedId(
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
                         loadSong(uri, "$t.mp3")

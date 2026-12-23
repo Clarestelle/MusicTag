@@ -161,6 +161,11 @@ class MainActivity : AppCompatActivity() {
             }, 1)
         }
         searchBtn.setOnClickListener { searchAll() }
+        coverView.setOnClickListener {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE)
+            }, 3)
+        }
         saveBtn.setOnClickListener { saveTags() }
     }
 
@@ -213,6 +218,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 3 && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            runCatching {
+                contentResolver.openInputStream(uri)?.use { showCover(it.readBytes()) }
+                status.text = "封面已換 💖 按寫回生效"
+            }
+            return
+        }
         if (requestCode != 1 || resultCode != Activity.RESULT_OK) return
         val uri = data?.data ?: return
         runCatching {
@@ -359,6 +372,11 @@ class MainActivity : AppCompatActivity() {
                         } ?: return@runCatching false
                         val audio = AudioFileIO.read(tmp)
                         val tag = audio.tagOrCreateAndSetDefault
+                        val complete = tag.getFirst(FieldKey.TITLE).isNotEmpty() &&
+                            tag.getFirst(FieldKey.ARTIST).isNotEmpty() &&
+                            tag.getFirst(FieldKey.ALBUM).isNotEmpty() &&
+                            tag.firstArtwork != null
+                        if (complete) return@runCatching true
                         if (r.title.isNotEmpty()) tag.setField(FieldKey.TITLE, r.title)
                         if (r.artist.isNotEmpty()) tag.setField(FieldKey.ARTIST, r.artist)
                         if (r.album.isNotEmpty()) tag.setField(FieldKey.ALBUM, r.album)
@@ -455,6 +473,13 @@ class MainActivity : AppCompatActivity() {
                 r.lyrics = o.optString("syncedLyrics").ifEmpty { o.optString("plainLyrics") }
                 if (r.lyrics.isNotEmpty()) r.sources.add("LRCLIB")
             }
+        }
+        if (r.lyrics.isEmpty()) runCatching {
+            val a = URLEncoder.encode(r.artist.ifEmpty { artist }, "UTF-8")
+            val t = URLEncoder.encode(r.title.ifEmpty { title }, "UTF-8")
+            val o = JSONObject(get("https://api.lyrics.ovh/v1/$a/$t"))
+            r.lyrics = o.optString("lyrics")
+            if (r.lyrics.isNotEmpty()) r.sources.add("lyrics.ovh")
         }
         return r
     }

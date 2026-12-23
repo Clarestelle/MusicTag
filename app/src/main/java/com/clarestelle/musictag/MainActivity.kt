@@ -1,13 +1,23 @@
 package com.clarestelle.musictag
 
+import android.Manifest
 import android.app.Activity
+import android.content.ContentUris
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.Gravity
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,65 +30,216 @@ import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-/** 音樂標籤（重寫版）：選歌 → 多源搜尋標籤/歌詞/封面 → 寫入檔案 */
+/** 音樂標籤（重寫版）：歌曲列表 → 多源搜尋標籤/歌詞/封面 → 寫回原檔案 */
 class MainActivity : AppCompatActivity() {
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+
     private lateinit var status: TextView
+    private lateinit var songList: LinearLayout
     private lateinit var titleIn: EditText
     private lateinit var artistIn: EditText
     private lateinit var albumIn: EditText
+    private lateinit var yearIn: EditText
+    private lateinit var genreIn: EditText
+    private lateinit var trackIn: EditText
     private lateinit var lyricsIn: EditText
     private lateinit var coverView: ImageView
+
     private var pickedFile: File? = null
+    private var pickedUri: Uri? = null
     private var coverBytes: ByteArray? = null
+
+    private val pink = Color.parseColor("#F48FB1")
+    private val deepPink = Color.parseColor("#EC407A")
+    private val purple = Color.parseColor("#BA68C8")
+    private val ink = Color.parseColor("#5D4037")
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            setColor(Color.WHITE); cornerRadius = 48f
+            setStroke(3, Color.parseColor("#F8BBD0"))
+        }
+        setPadding(48, 40, 48, 40)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 36) }
+    }
+
+    private fun heading(text: String): TextView = TextView(this).apply {
+        this.text = text; textSize = 19f; setTextColor(deepPink)
+        typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, 20)
+    }
+
+    private fun field(hint: String): EditText = EditText(this).apply {
+        this.hint = hint; textSize = 16f; setTextColor(ink)
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#FFF5F8")); cornerRadius = 32f
+            setStroke(2, Color.parseColor("#F8BBD0"))
+        }
+        setPadding(36, 28, 36, 28)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 20) }
+    }
+
+    private fun pillButton(text: String, color: Int): Button = Button(this).apply {
+        this.text = text; textSize = 16f; setTextColor(Color.WHITE)
+        typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
+        background = GradientDrawable().apply { setColor(color); cornerRadius = 999f }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 8, 0, 8) }
+        setPadding(0, 32, 0, 32)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(44, 56, 44, 56)
         }
-        status = TextView(this).apply { text = "選一首歌開始 🎵" }
-        coverView = ImageView(this).apply { layoutParams = LinearLayout.LayoutParams(400, 400) }
-        titleIn = EditText(this).apply { hint = "歌名" }
-        artistIn = EditText(this).apply { hint = "歌手" }
-        albumIn = EditText(this).apply { hint = "專輯" }
-        lyricsIn = EditText(this).apply { hint = "歌詞"; minLines = 4 }
-        val pickBtn = Button(this).apply { text = "🎵 選音樂檔案" }
-        val searchBtn = Button(this).apply { text = "🔍 多源搜尋標籤/歌詞/封面" }
-        val saveBtn = Button(this).apply { text = "💾 寫入標籤" }
-        layout.addView(status); layout.addView(pickBtn); layout.addView(coverView)
-        layout.addView(titleIn); layout.addView(artistIn); layout.addView(albumIn)
-        layout.addView(searchBtn); layout.addView(lyricsIn); layout.addView(saveBtn)
-        setContentView(ScrollView(this).apply { addView(layout) })
+        root.addView(TextView(this).apply {
+            text = "🌸 音樂標籤 🎀"; textSize = 30f; setTextColor(deepPink)
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 8)
+        })
+        root.addView(TextView(this).apply {
+            text = "多源補標籤・歌詞・封面 ✨"; textSize = 14f
+            setTextColor(purple); gravity = Gravity.CENTER; setPadding(0, 0, 0, 36)
+        })
+        status = TextView(this).apply {
+            text = "選一首歌開始 🎵"; textSize = 15f; setTextColor(ink)
+            gravity = Gravity.CENTER; setPadding(0, 0, 0, 28)
+        }
+        root.addView(status)
 
+        val listCard = card()
+        listCard.addView(heading("🎧 本機歌曲"))
+        val scanBtn = pillButton("📂 掃描本機音樂", purple)
+        songList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        listCard.addView(scanBtn); listCard.addView(songList)
+        root.addView(listCard)
+
+        val editCard = card()
+        editCard.addView(heading("💖 編輯標籤"))
+        coverView = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(420, 420).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; setMargins(0, 0, 0, 24)
+            }
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FCE4EC")); cornerRadius = 48f
+            }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        titleIn = field("歌名 🎵"); artistIn = field("歌手 🌷"); albumIn = field("專輯 💿")
+        yearIn = field("年份"); genreIn = field("曲風"); trackIn = field("曲號")
+        lyricsIn = field("歌詞 🎤").apply { minLines = 5; gravity = Gravity.TOP }
+        val pickBtn = pillButton("🎵 從檔案選一首", pink)
+        val searchBtn = pillButton("🔍 多源搜尋標籤/歌詞/封面", deepPink)
+        val saveBtn = pillButton("💾 寫回原檔案", purple)
+        editCard.addView(coverView)
+        editCard.addView(titleIn); editCard.addView(artistIn); editCard.addView(albumIn)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(yearIn, genreIn, trackIn).forEach {
+            it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(6, 0, 6, 20) }
+            row.addView(it)
+        }
+        editCard.addView(row)
+        editCard.addView(pickBtn); editCard.addView(searchBtn)
+        editCard.addView(lyricsIn); editCard.addView(saveBtn)
+        root.addView(editCard)
+        setContentView(ScrollView(this).apply { addView(root) })
+
+        scanBtn.setOnClickListener { scanLocalSongs() }
         pickBtn.setOnClickListener {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 type = "audio/*"; addCategory(Intent.CATEGORY_OPENABLE)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
             }, 1)
         }
         searchBtn.setOnClickListener { searchAll() }
         saveBtn.setOnClickListener { saveTags() }
     }
 
+    private fun scanLocalSongs() {
+        val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+            else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (ActivityCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(perm), 2)
+            status.text = "先允許讀取音樂權限 🎧"
+            return
+        }
+        status.text = "掃描中…"
+        CoroutineScope(Dispatchers.Main).launch {
+            val songs = withContext(Dispatchers.IO) {
+                val list = mutableListOf<Triple<Long, String, String>>()
+                contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST),
+                    "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
+                    "${MediaStore.Audio.Media.TITLE} ASC"
+                )?.use { c ->
+                    while (c.moveToNext() && list.size < 300) {
+                        list.add(Triple(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: ""))
+                    }
+                }
+                list
+            }
+            songList.removeAllViews()
+            if (songs.isEmpty()) { status.text = "沒掃到本機音樂 🎧"; return@launch }
+            status.text = "掃到 ${songs.size} 首，點一首載入 🎵"
+            for ((id, t, a) in songs) {
+                songList.addView(TextView(this@MainActivity).apply {
+                    text = "🎵 $t — $a"; textSize = 15f; setTextColor(ink)
+                    setPadding(28, 24, 28, 24)
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#FFF5F8")); cornerRadius = 28f
+                    }
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) }
+                    setOnClickListener {
+                        val uri = ContentUris.withAppendedId(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                        loadSong(uri, "$t.mp3")
+                    }
+                })
+            }
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 1 || resultCode != Activity.RESULT_OK) return
         val uri = data?.data ?: return
-        val name = queryName(uri)
-        val ext = name.substringAfterLast('.', "mp3")
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        loadSong(uri, queryName(uri))
+    }
+
+    private fun loadSong(uri: Uri, name: String) {
+        pickedUri = uri
+        val ext = name.substringAfterLast('.', "mp3").ifEmpty { "mp3" }
         val tmp = File(cacheDir, "picked.$ext")
-        contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+        try {
+            contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { input.copyTo(it) }
+            } ?: run { status.text = "讀不到這個檔案 😢"; return }
+        } catch (e: Exception) {
+            status.text = "讀取失敗：${e.message}"; return
+        }
         pickedFile = tmp
-        // 讀現有標籤
         try {
             val tag = AudioFileIO.read(tmp).tag
-            titleIn.setText(tag?.getFirst(FieldKey.TITLE) ?: name.substringBeforeLast('.'))
+            titleIn.setText(tag?.getFirst(FieldKey.TITLE)?.ifEmpty { null }
+                ?: name.substringBeforeLast('.'))
             artistIn.setText(tag?.getFirst(FieldKey.ARTIST) ?: "")
             albumIn.setText(tag?.getFirst(FieldKey.ALBUM) ?: "")
+            yearIn.setText(tag?.getFirst(FieldKey.YEAR) ?: "")
+            genreIn.setText(tag?.getFirst(FieldKey.GENRE) ?: "")
+            trackIn.setText(tag?.getFirst(FieldKey.TRACK) ?: "")
             lyricsIn.setText(tag?.getFirst(FieldKey.LYRICS) ?: "")
+            coverBytes = null; coverView.setImageBitmap(null)
             tag?.firstArtwork?.binaryData?.let { showCover(it) }
-            status.text = "已選：$name"
+            status.text = "已選：$name 💕"
         } catch (e: Exception) {
             titleIn.setText(name.substringBeforeLast('.'))
             status.text = "已選：$name（標籤讀取失敗：${e.message}）"
@@ -87,7 +248,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun queryName(uri: Uri): String {
         contentResolver.query(uri, null, null, null, null)?.use { c ->
-            if (c.moveToFirst()) return c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+            if (c.moveToFirst()) return c.getString(
+                c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
         }
         return "music.mp3"
     }
@@ -102,21 +264,24 @@ class MainActivity : AppCompatActivity() {
             .header("User-Agent", "MusicTag/1.0 (personal)").build())
             .execute().use { it.body?.string() ?: "" }
 
-    /** 多源搜尋：iTunes + Deezer + MusicBrainz 標籤，LRCLIB 歌詞，封面 */
     private fun searchAll() {
         val title = titleIn.text.toString().trim()
         val artist = artistIn.text.toString().trim()
         if (title.isEmpty()) { status.text = "先填歌名 🎵"; return }
-        status.text = "多源搜尋中…"
+        status.text = "多源搜尋中… 🔍"
         CoroutineScope(Dispatchers.Main).launch {
             try {
                 val r = withContext(Dispatchers.IO) { fetchSources(title, artist) }
                 if (r.title.isNotEmpty()) titleIn.setText(r.title)
                 if (r.artist.isNotEmpty()) artistIn.setText(r.artist)
                 if (r.album.isNotEmpty()) albumIn.setText(r.album)
+                if (r.year.isNotEmpty()) yearIn.setText(r.year)
+                if (r.genre.isNotEmpty()) genreIn.setText(r.genre)
+                if (r.track.isNotEmpty()) trackIn.setText(r.track)
                 if (r.lyrics.isNotEmpty()) lyricsIn.setText(r.lyrics)
                 r.cover?.let { showCover(it) }
-                status.text = "搜尋完成 ✅ 來源：${r.sources.joinToString("、")}"
+                status.text = if (r.sources.isEmpty()) "沒搜到結果 😢 換個歌名試試"
+                    else "搜尋完成 ✅ 來源：${r.sources.joinToString("、")}"
             } catch (e: Exception) {
                 status.text = "搜尋失敗：${e.message}"
             }
@@ -124,13 +289,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     data class Result(var title: String = "", var artist: String = "", var album: String = "",
+                      var year: String = "", var genre: String = "", var track: String = "",
                       var lyrics: String = "", var cover: ByteArray? = null,
                       val sources: MutableList<String> = mutableListOf())
 
     private fun fetchSources(title: String, artist: String): Result {
         val r = Result()
         val q = URLEncoder.encode("$title $artist", "UTF-8")
-        // iTunes Search
         runCatching {
             val arr = JSONObject(get("https://itunes.apple.com/search?term=$q&media=music&limit=1"))
                 .getJSONArray("results")
@@ -138,13 +303,16 @@ class MainActivity : AppCompatActivity() {
                 val o = arr.getJSONObject(0)
                 r.title = o.optString("trackName"); r.artist = o.optString("artistName")
                 r.album = o.optString("collectionName")
+                r.year = o.optString("releaseDate").take(4)
+                r.genre = o.optString("primaryGenreName")
+                val tn = o.optInt("trackNumber", 0)
+                if (tn > 0) r.track = tn.toString()
                 val art = o.optString("artworkUrl100").replace("100x100", "600x600")
                 if (art.isNotEmpty()) r.cover = client.newCall(Request.Builder().url(art).build())
                     .execute().use { it.body?.bytes() }
                 r.sources.add("iTunes")
             }
         }
-        // Deezer 補漏
         if (r.album.isEmpty() || r.cover == null) runCatching {
             val arr = JSONObject(get("https://api.deezer.com/search?q=$q&limit=1")).getJSONArray("data")
             if (arr.length() > 0) {
@@ -154,24 +322,27 @@ class MainActivity : AppCompatActivity() {
                 val alb = o.getJSONObject("album")
                 if (r.album.isEmpty()) r.album = alb.optString("title")
                 if (r.cover == null) alb.optString("cover_big").takeIf { it.isNotEmpty() }?.let { u ->
-                    r.cover = client.newCall(Request.Builder().url(u).build()).execute().use { it.body?.bytes() }
+                    r.cover = client.newCall(Request.Builder().url(u).build())
+                        .execute().use { it.body?.bytes() }
                 }
                 r.sources.add("Deezer")
             }
         }
-        // MusicBrainz 補漏
         if (r.album.isEmpty()) runCatching {
             val mq = URLEncoder.encode("recording:\"$title\" AND artist:\"$artist\"", "UTF-8")
-            val arr = JSONObject(get("https://musicbrainz.org/ws/2/recording/?query=$mq&fmt=json&limit=1"))
+            val arr = JSONObject(get(
+                "https://musicbrainz.org/ws/2/recording/?query=$mq&fmt=json&limit=1"))
                 .getJSONArray("recordings")
             if (arr.length() > 0) {
                 val o = arr.getJSONObject(0)
                 if (r.title.isEmpty()) r.title = o.optString("title")
-                o.optJSONArray("releases")?.optJSONObject(0)?.let { r.album = it.optString("title") }
+                o.optJSONArray("releases")?.optJSONObject(0)?.let {
+                    r.album = it.optString("title")
+                    if (r.year.isEmpty()) r.year = it.optString("date").take(4)
+                }
                 r.sources.add("MusicBrainz")
             }
         }
-        // LRCLIB 歌詞
         runCatching {
             val t = URLEncoder.encode(r.title.ifEmpty { title }, "UTF-8")
             val a = URLEncoder.encode(r.artist.ifEmpty { artist }, "UTF-8")
@@ -186,15 +357,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveTags() {
-        val f = pickedFile ?: run { status.text = "先選音樂檔案 🎵"; return }
+        val f = pickedFile ?: run { status.text = "先選一首歌 🎵"; return }
+        val uri = pickedUri
+        status.text = "寫入中… 💾"
         CoroutineScope(Dispatchers.Main).launch {
             try {
-                withContext(Dispatchers.IO) {
+                val wroteBack = withContext(Dispatchers.IO) {
                     val audio = AudioFileIO.read(f)
                     val tag = audio.tagOrCreateAndSetDefault
                     tag.setField(FieldKey.TITLE, titleIn.text.toString())
                     tag.setField(FieldKey.ARTIST, artistIn.text.toString())
                     tag.setField(FieldKey.ALBUM, albumIn.text.toString())
+                    if (yearIn.text.isNotEmpty()) tag.setField(FieldKey.YEAR, yearIn.text.toString())
+                    if (genreIn.text.isNotEmpty()) tag.setField(FieldKey.GENRE, genreIn.text.toString())
+                    if (trackIn.text.isNotEmpty()) tag.setField(FieldKey.TRACK, trackIn.text.toString())
                     if (lyricsIn.text.isNotEmpty()) tag.setField(FieldKey.LYRICS, lyricsIn.text.toString())
                     coverBytes?.let { bytes ->
                         val img = File(cacheDir, "cover.jpg").apply { writeBytes(bytes) }
@@ -202,8 +378,15 @@ class MainActivity : AppCompatActivity() {
                         tag.setField(ArtworkFactory.createArtworkFromFile(img))
                     }
                     audio.commit()
+                    if (uri == null) false else runCatching {
+                        contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                            f.inputStream().use { it.copyTo(out) }
+                        } ?: throw IllegalStateException("provider 不給寫入")
+                        true
+                    }.getOrDefault(false)
                 }
-                status.text = "寫入完成 ✅ 檔案在快取，正式版將寫回原位置"
+                status.text = if (wroteBack) "寫回原檔案完成 ✅💕"
+                    else "只寫入快取副本，原檔未改動（來源唯讀）😢"
             } catch (e: Exception) {
                 status.text = "寫入失敗：${e.message}"
             }

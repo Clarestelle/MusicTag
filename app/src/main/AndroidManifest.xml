@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- Android 12 以下掃描音樂用；13+ 改用 READ_MEDIA_AUDIO -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!-- Android 9 以下把 .lrc 存進 Download 用；10+ 走 MediaStore 不需此權限 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <application android:label="音樂標籤" android:theme="@style/Theme.MusicTag" android:requestLegacyExternalStorage="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

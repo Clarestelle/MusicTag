@@ -3,13 +3,16 @@ package com.clarestelle.musictag
 import android.Manifest
 import android.app.Activity
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.app.RecoverableSecurityException
 import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -51,6 +54,8 @@ class MainActivity : AppCompatActivity() {
     private var pickedFile: File? = null
     private var pickedUri: Uri? = null
     private var coverBytes: ByteArray? = null
+    private var pendingWriteUri: Uri? = null  // 等系統寫入授權的歌曲
+    private var pendingBatchAfterConsent = false
 
     private val pink = Color.parseColor("#F48FB1")
     private val deepPink = Color.parseColor("#EC407A")
@@ -167,14 +172,58 @@ class MainActivity : AppCompatActivity() {
             }, 3)
         }
         saveBtn.setOnClickListener { saveTags() }
+
+        // 第一次打開就主動要讀取音樂權限，不要等按掃描才發現沒權限
+        if (!hasAudioPermission() && !audioPermAsked()) requestAudioPermission()
+    }
+
+    private fun audioPermission(): String =
+        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    private fun hasAudioPermission(): Boolean =
+        ActivityCompat.checkSelfPermission(this, audioPermission()) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun audioPermAsked(): Boolean =
+        getSharedPreferences("musictag", MODE_PRIVATE).getBoolean("audio_perm_asked", false)
+
+    private fun requestAudioPermission() {
+        getSharedPreferences("musictag", MODE_PRIVATE).edit()
+            .putBoolean("audio_perm_asked", true).apply()
+        status.text = "先允許讀取音樂權限 🎧 允許後會自動掃描"
+        ActivityCompat.requestPermissions(this, arrayOf(audioPermission()), 2)
+    }
+
+    /** 已被永久拒絕（系統不再跳窗）時，帶使用者去 App 設定頁手動開 */
+    private fun openAppSettings() {
+        status.text = "權限被關閉了 😢 在設定頁開啟「音樂和音訊」後回來再掃描"
+        runCatching {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")))
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int,
+            permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 2) return
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            scanLocalSongs()  // 授權後自動掃，不用再按一次
+        } else if (!ActivityCompat.shouldShowRequestPermissionRationale(
+                this, audioPermission())) {
+            status.text = "沒有音樂權限掃不到歌 😢 再按一次掃描，我帶你去設定頁開啟"
+        } else {
+            status.text = "沒有音樂權限掃不到歌 😢 按掃描可以再授權一次"
+        }
     }
 
     private fun scanLocalSongs() {
-        val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
-            else Manifest.permission.READ_EXTERNAL_STORAGE
-        if (ActivityCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(perm), 2)
-            status.text = "先允許讀取音樂權限 🎧"
+        if (!hasAudioPermission()) {
+            // 問過且系統不再跳窗 = 永久拒絕，只能去設定頁開
+            if (audioPermAsked() && !ActivityCompat.shouldShowRequestPermissionRationale(
+                    this, audioPermission())) openAppSettings()
+            else requestAudioPermission()
             return
         }
         status.text = "掃描中…"
@@ -218,6 +267,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 4) {  // 系統寫入授權（單首寫回）
+            val uri = pendingWriteUri; pendingWriteUri = null
+            if (resultCode == Activity.RESULT_OK && uri != null) retryWriteBack(uri)
+            else status.text = "沒有寫入授權，原檔未改動 😢 標籤只留在快取副本"
+            return
+        }
+        if (requestCode == 5) {  // 系統寫入授權（批次）
+            val go = pendingBatchAfterConsent; pendingBatchAfterConsent = false
+            if (resultCode == Activity.RESULT_OK && go) runBatchTag()
+            else status.text = "沒有寫入授權，批次未執行 😢"
+            return
+        }
         if (requestCode == 3 && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
             runCatching {
@@ -353,9 +414,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 批次補標籤：列表歌曲逐首搜尋寫回，歌詞存 .lrc */
+    /** 批次補標籤：先一次要齊全部歌曲的寫入授權（Android 11+ 規定），再逐首搜尋寫回 */
     private fun batchTag() {
         if (localSongs.isEmpty()) { status.text = "先掃描本機音樂 🎧"; return }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val uris = localSongs.map { (id, _, _) -> ContentUris.withAppendedId(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id) }
+            pendingBatchAfterConsent = true
+            status.text = "先允許寫入這些歌曲，批次才改得了標籤 🎧"
+            runCatching {
+                startIntentSenderForResult(
+                    MediaStore.createWriteRequest(contentResolver, uris).intentSender,
+                    5, null, 0, 0, 0)
+            }.onFailure { pendingBatchAfterConsent = false; runBatchTag() }
+            return
+        }
+        runBatchTag()
+    }
+
+    private fun runBatchTag() {
         status.text = "批次補標籤中… 共 ${localSongs.size} 首 ✨"
         CoroutineScope(Dispatchers.Main).launch {
             var done = 0; var ok = 0
@@ -391,14 +468,8 @@ class MainActivity : AppCompatActivity() {
                         contentResolver.openOutputStream(uri, "wt")?.use { out ->
                             tmp.inputStream().use { it.copyTo(out) }
                         } ?: return@runCatching false
-                        if (r.lyrics.isNotEmpty()) {
-                            val dir = File(android.os.Environment
-                                .getExternalStoragePublicDirectory(
-                                    android.os.Environment.DIRECTORY_DOWNLOADS),
-                                "MusicTagLyrics")
-                            dir.mkdirs()
-                            File(dir, "${r.title.ifEmpty { t }}.lrc").writeText(r.lyrics)
-                        }
+                        if (r.lyrics.isNotEmpty())
+                            saveLyricsLrc(r.title.ifEmpty { t }, r.lyrics)
                         true
                     }.getOrDefault(false)
                 }
@@ -484,17 +555,46 @@ class MainActivity : AppCompatActivity() {
         return r
     }
 
-    /** 歌詞存本地 .lrc（Download/MusicTagLyrics/歌名.lrc），不寫入 mp3 */
-    private fun saveLyricsLrc(): String? {
-        val name = titleIn.text.toString().trim().ifEmpty { "lyrics" }
-            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+    /**
+     * 歌詞存本地 .lrc（Download/MusicTagLyrics/歌名.lrc），不寫入 mp3。
+     * Android 10+ 直接寫 Download 路徑會被系統擋，改走 MediaStore Downloads，
+     * 不需任何儲存權限；同名舊檔先刪再寫，保證是最新歌詞。
+     */
+    private fun saveLyricsLrc(rawName: String, text: String): String? {
+        val name = rawName.trim().ifEmpty { "lyrics" }
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".lrc"
         return runCatching {
-            val dir = File(android.os.Environment.getExternalStoragePublicDirectory(
-                android.os.Environment.DIRECTORY_DOWNLOADS), "MusicTagLyrics")
-            dir.mkdirs()
-            val f = File(dir, "$name.lrc")
-            f.writeText(lyricsIn.text.toString())
-            f.absolutePath
+            if (Build.VERSION.SDK_INT >= 29) {
+                val rel = "Download/MusicTagLyrics/"
+                contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Downloads._ID),
+                    "${MediaStore.Downloads.DISPLAY_NAME} = ? AND " +
+                        "${MediaStore.Downloads.RELATIVE_PATH} = ?",
+                    arrayOf(name, rel), null)?.use { c ->
+                    while (c.moveToNext()) runCatching {
+                        contentResolver.delete(ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)),
+                            null, null)
+                    }
+                }
+                val uri = contentResolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, name)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                        put(MediaStore.Downloads.RELATIVE_PATH, rel)
+                    }) ?: return@runCatching null
+                contentResolver.openOutputStream(uri, "wt")?.use {
+                    it.write(text.toByteArray(Charsets.UTF_8))
+                } ?: return@runCatching null
+                "Download/MusicTagLyrics/$name"
+            } else {
+                val dir = File(android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS), "MusicTagLyrics")
+                dir.mkdirs()
+                val f = File(dir, name)
+                f.writeText(text)
+                f.absolutePath
+            }
         }.getOrNull()
     }
 
@@ -520,20 +620,57 @@ class MainActivity : AppCompatActivity() {
                         tag.setField(ArtworkFactory.createArtworkFromFile(img))
                     }
                     audio.commit()
-                    if (uri == null) false else runCatching {
+                    if (uri == null) false else try {
                         contentResolver.openOutputStream(uri, "wt")?.use { out ->
                             f.inputStream().use { it.copyTo(out) }
                         } ?: throw IllegalStateException("provider 不給寫入")
                         true
-                    }.getOrDefault(false)
+                    } catch (e: SecurityException) {
+                        // Android 11+：改別的 App 的歌要使用者在系統窗按允許
+                        if (Build.VERSION.SDK_INT >= 30 &&
+                                e is RecoverableSecurityException) {
+                            pendingWriteUri = uri
+                            withContext(Dispatchers.Main) {
+                                runCatching {
+                                    startIntentSenderForResult(
+                                        e.userAction.actionIntent.intentSender,
+                                        4, null, 0, 0, 0)
+                                }.onFailure { pendingWriteUri = null }
+                            }
+                        }
+                        false
+                    } catch (e: Exception) { false }
                 }
                 val lrcPath = if (lyricsIn.text.isNotEmpty())
-                    withContext(Dispatchers.IO) { saveLyricsLrc() } else null
-                status.text = (if (wroteBack) "標籤寫回原檔案完成 ✅" else "標籤只寫入快取副本，原檔未改動（來源唯讀）😢") +
-                    (if (lrcPath != null) "\n歌詞已存本地 .lrc：$lrcPath 🎤" else "")
+                    withContext(Dispatchers.IO) {
+                        saveLyricsLrc(titleIn.text.toString(), lyricsIn.text.toString())
+                    } else null
+                status.text = (when {
+                    wroteBack -> "標籤寫回原檔案完成 ✅"
+                    pendingWriteUri != null -> "等你按系統窗的「允許」，才寫得回原檔案 🎧"
+                    else -> "標籤只寫入快取副本，原檔未改動（來源唯讀）😢"
+                }) + (if (lrcPath != null) "\n歌詞已存本地 .lrc：$lrcPath 🎤" else "")
             } catch (e: Exception) {
                 status.text = "寫入失敗：${e.message}"
             }
+        }
+    }
+
+    /** 系統寫入授權通過後，把已改好的快取副本寫回原檔案 */
+    private fun retryWriteBack(uri: Uri) {
+        val f = pickedFile ?: return
+        status.text = "寫回原檔案中… 💾"
+        CoroutineScope(Dispatchers.Main).launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        f.inputStream().use { it.copyTo(out) }
+                    } ?: throw IllegalStateException("provider 不給寫入")
+                    true
+                }.getOrDefault(false)
+            }
+            status.text = if (ok) "標籤寫回原檔案完成 ✅💕"
+                else "寫回還是失敗 😢 原檔未改動，標籤只留在快取副本"
         }
     }
 }

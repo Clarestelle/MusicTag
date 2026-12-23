@@ -188,6 +188,8 @@ if tap_text "晴天"; then
       print_ui_texts writeback-consent
       tap_text "Allow" || true
       sleep 5
+      adb shell input swipe 540 700 540 1900 400; sleep 1
+      adb shell input swipe 540 700 540 1900 400; sleep 2
       shot 05b-writeback; dump_ui 05b-writeback; print_ui_texts writeback
       if ui_contains "標籤寫回原檔案完成"; then note "PASS: 標籤寫回原檔案"; else note "FAIL: 標籤沒寫回原檔案"; FAIL=1; fi
       note "歌詞資料夾: $(adb shell ls /sdcard/Download/MusicTagLyrics/ 2>&1 | tr -d '\r' | tr '\n' ' ')"

@@ -45,6 +45,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var trackIn: EditText
     private lateinit var lyricsIn: EditText
     private lateinit var coverView: ImageView
+    private lateinit var candidateList: LinearLayout
+    private var localSongs: List<Triple<Long, String, String>> = emptyList()
 
     private var pickedFile: File? = null
     private var pickedUri: Uri? = null
@@ -112,7 +114,9 @@ class MainActivity : AppCompatActivity() {
         listCard.addView(heading("🎧 本機歌曲"))
         val scanBtn = pillButton("📂 掃描本機音樂", purple)
         songList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        listCard.addView(scanBtn); listCard.addView(songList)
+        val batchBtn = pillButton("✨ 批次補標籤（列表全部）", deepPink)
+        listCard.addView(scanBtn); listCard.addView(batchBtn); listCard.addView(songList)
+        batchBtn.setOnClickListener { batchTag() }
         root.addView(listCard)
 
         val editCard = card()
@@ -141,6 +145,8 @@ class MainActivity : AppCompatActivity() {
         }
         editCard.addView(row)
         editCard.addView(pickBtn); editCard.addView(searchBtn)
+        candidateList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        editCard.addView(candidateList)
         editCard.addView(lyricsIn); editCard.addView(saveBtn)
         root.addView(editCard)
         setContentView(ScrollView(this).apply { addView(root) })
@@ -183,6 +189,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 list
             }
+            localSongs = songs
             songList.removeAllViews()
             if (songs.isEmpty()) { status.text = "沒掃到本機音樂 🎧"; return@launch }
             status.text = "掃到 ${songs.size} 首，點一首載入 🎵"
@@ -280,11 +287,107 @@ class MainActivity : AppCompatActivity() {
                 if (r.track.isNotEmpty()) trackIn.setText(r.track)
                 if (r.lyrics.isNotEmpty()) lyricsIn.setText(r.lyrics)
                 r.cover?.let { showCover(it) }
+                showCandidates(title, artist)
                 status.text = if (r.sources.isEmpty()) "沒搜到結果 😢 換個歌名試試"
-                    else "搜尋完成 ✅ 來源：${r.sources.joinToString("、")}"
+                    else "搜尋完成 ✅ 來源：${r.sources.joinToString("、")}（下方可換候選）"
             } catch (e: Exception) {
                 status.text = "搜尋失敗：${e.message}"
             }
+        }
+    }
+
+    /** iTunes 前 5 筆候選，點選套用 */
+    private fun showCandidates(title: String, artist: String) {
+        CoroutineScope(Dispatchers.Main).launch {
+            val items = withContext(Dispatchers.IO) {
+                runCatching {
+                    val q = URLEncoder.encode("$title $artist", "UTF-8")
+                    val arr = JSONObject(get(
+                        "https://itunes.apple.com/search?term=$q&media=music&limit=5"))
+                        .getJSONArray("results")
+                    (0 until arr.length()).map { arr.getJSONObject(it) }
+                }.getOrDefault(emptyList())
+            }
+            candidateList.removeAllViews()
+            for (o in items) {
+                candidateList.addView(TextView(this@MainActivity).apply {
+                    text = "🎵 ${o.optString("trackName")} — ${o.optString("artistName")}《${o.optString("collectionName")}》"
+                    textSize = 14f; setTextColor(ink); setPadding(28, 22, 28, 22)
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#FFF5F8")); cornerRadius = 28f
+                    }
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 12) }
+                    setOnClickListener {
+                        titleIn.setText(o.optString("trackName"))
+                        artistIn.setText(o.optString("artistName"))
+                        albumIn.setText(o.optString("collectionName"))
+                        yearIn.setText(o.optString("releaseDate").take(4))
+                        genreIn.setText(o.optString("primaryGenreName"))
+                        val art = o.optString("artworkUrl100").replace("100x100", "600x600")
+                        if (art.isNotEmpty()) CoroutineScope(Dispatchers.Main).launch {
+                            runCatching {
+                                val bytes = withContext(Dispatchers.IO) {
+                                    client.newCall(Request.Builder().url(art).build())
+                                        .execute().use { it.body?.bytes() }
+                                }
+                                bytes?.let { showCover(it) }
+                            }
+                        }
+                        status.text = "已套用候選 💕 再按搜尋補歌詞"
+                    }
+                })
+            }
+        }
+    }
+
+    /** 批次補標籤：列表歌曲逐首搜尋寫回，歌詞存 .lrc */
+    private fun batchTag() {
+        if (localSongs.isEmpty()) { status.text = "先掃描本機音樂 🎧"; return }
+        status.text = "批次補標籤中… 共 ${localSongs.size} 首 ✨"
+        CoroutineScope(Dispatchers.Main).launch {
+            var done = 0; var ok = 0
+            for ((id, t, a) in localSongs) {
+                val uri = ContentUris.withAppendedId(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                val success = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val r = fetchSources(t, a)
+                        if (r.sources.isEmpty()) return@runCatching false
+                        val tmp = File(cacheDir, "batch.mp3")
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            tmp.outputStream().use { input.copyTo(it) }
+                        } ?: return@runCatching false
+                        val audio = AudioFileIO.read(tmp)
+                        val tag = audio.tagOrCreateAndSetDefault
+                        if (r.title.isNotEmpty()) tag.setField(FieldKey.TITLE, r.title)
+                        if (r.artist.isNotEmpty()) tag.setField(FieldKey.ARTIST, r.artist)
+                        if (r.album.isNotEmpty()) tag.setField(FieldKey.ALBUM, r.album)
+                        if (r.year.isNotEmpty()) tag.setField(FieldKey.YEAR, r.year)
+                        if (r.genre.isNotEmpty()) tag.setField(FieldKey.GENRE, r.genre)
+                        r.cover?.let { bytes ->
+                            val img = File(cacheDir, "cover.jpg").apply { writeBytes(bytes) }
+                            tag.deleteArtworkField()
+                            tag.setField(ArtworkFactory.createArtworkFromFile(img))
+                        }
+                        audio.commit()
+                        contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                            tmp.inputStream().use { it.copyTo(out) }
+                        } ?: return@runCatching false
+                        if (r.lyrics.isNotEmpty()) {
+                            val dir = File(android.os.Environment
+                                .getExternalStoragePublicDirectory(
+                                    android.os.Environment.DIRECTORY_DOWNLOADS),
+                                "MusicTagLyrics")
+                            dir.mkdirs()
+                            File(dir, "${r.title.ifEmpty { t }}.lrc").writeText(r.lyrics)
+                        }
+                        true
+                    }.getOrDefault(false)
+                }
+                done++; if (success) ok++
+                status.text = "批次補標籤中… $done/${localSongs.size}（成功 $ok）✨"
+            }
+            status.text = "批次完成 ✅ 成功 $ok/${localSongs.size}，歌詞在 Download/MusicTagLyrics 🎤"
         }
     }
 
@@ -356,6 +459,20 @@ class MainActivity : AppCompatActivity() {
         return r
     }
 
+    /** 歌詞存本地 .lrc（Download/MusicTagLyrics/歌名.lrc），不寫入 mp3 */
+    private fun saveLyricsLrc(): String? {
+        val name = titleIn.text.toString().trim().ifEmpty { "lyrics" }
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        return runCatching {
+            val dir = File(android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS), "MusicTagLyrics")
+            dir.mkdirs()
+            val f = File(dir, "$name.lrc")
+            f.writeText(lyricsIn.text.toString())
+            f.absolutePath
+        }.getOrNull()
+    }
+
     private fun saveTags() {
         val f = pickedFile ?: run { status.text = "先選一首歌 🎵"; return }
         val uri = pickedUri
@@ -371,7 +488,7 @@ class MainActivity : AppCompatActivity() {
                     if (yearIn.text.isNotEmpty()) tag.setField(FieldKey.YEAR, yearIn.text.toString())
                     if (genreIn.text.isNotEmpty()) tag.setField(FieldKey.GENRE, genreIn.text.toString())
                     if (trackIn.text.isNotEmpty()) tag.setField(FieldKey.TRACK, trackIn.text.toString())
-                    if (lyricsIn.text.isNotEmpty()) tag.setField(FieldKey.LYRICS, lyricsIn.text.toString())
+                    // 歌詞不寫入 mp3，改存本地 .lrc（見 saveLyricsLrc）
                     coverBytes?.let { bytes ->
                         val img = File(cacheDir, "cover.jpg").apply { writeBytes(bytes) }
                         tag.deleteArtworkField()
@@ -385,8 +502,10 @@ class MainActivity : AppCompatActivity() {
                         true
                     }.getOrDefault(false)
                 }
-                status.text = if (wroteBack) "寫回原檔案完成 ✅💕"
-                    else "只寫入快取副本，原檔未改動（來源唯讀）😢"
+                val lrcPath = if (lyricsIn.text.isNotEmpty())
+                    withContext(Dispatchers.IO) { saveLyricsLrc() } else null
+                status.text = (if (wroteBack) "標籤寫回原檔案完成 ✅" else "標籤只寫入快取副本，原檔未改動（來源唯讀）😢") +
+                    (if (lrcPath != null) "\n歌詞已存本地 .lrc：$lrcPath 🎤" else "")
             } catch (e: Exception) {
                 status.text = "寫入失敗：${e.message}"
             }

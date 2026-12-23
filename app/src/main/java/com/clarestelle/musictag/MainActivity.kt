@@ -475,8 +475,8 @@ class MainActivity : AppCompatActivity() {
         if (t.isEmpty()) return t
         if (!getSharedPreferences("musictag", MODE_PRIVATE)
                 .getBoolean("to_trad", true)) return t
-        val simp = "爱国乐时来说这个为与对过还会后里么无开关发现点长门问间听见风云梦泪伤离别远边飞马鸟鱼龙凤红绿蓝黄银铁钱买卖书读写话语谁谢让给从当将应该样种条场处备复实际记怀恋愿岁颜顾头脸脚灵气声响静动轻难简单双错丽帅强热凉暖阴阳雾灯影镜窗墙桥车船"
-        val trad = "愛國樂時來說這個為與對過還會後裡麼無開關發現點長門問間聽見風雲夢淚傷離別遠邊飛馬鳥魚龍鳳紅綠藍黃銀鐵錢買賣書讀寫話語誰謝讓給從當將應該樣種條場處備復實際記懷戀願歲顏顧頭臉腳靈氣聲響靜動輕難簡單雙錯麗帥強熱涼暖陰陽霧燈影鏡窗牆橋車船"
+        val simp = "爱国乐时来说这个为与对过还会后里么无开关发现点长门问间听见风云梦泪伤离别远边飞马鸟鱼龙凤红绿蓝黄银铁钱买卖书读写话语谁谢让给从当将应该样种条场处备复实际记怀恋愿岁颜顾头脸脚灵气声响静动轻难简单双错丽帅强热凉暖阴阳雾灯影镜窗墙桥车船伦飘荡尧迈钟兴杰纬经纪纲红纯线练组细织终绍绝统继绩绪续维综绿缤编缘缠"
+        val trad = "愛國樂時來說這個為與對過還會後裡麼無開關發現點長門問間聽見風雲夢淚傷離別遠邊飛馬鳥魚龍鳳紅綠藍黃銀鐵錢買賣書讀寫話語誰謝讓給從當將應該樣種條場處備復實際記懷戀願歲顏顧頭臉腳靈氣聲響靜動輕難簡單雙錯麗帥強熱涼暖陰陽霧燈影鏡窗牆橋車船倫飄盪堯邁鐘興傑緯經紀綱紅純線練組細織終紹絕統繼績緒續維綜綠繽編緣纏"
         val sb = StringBuilder(t.length)
         for (c in t) { val i = simp.indexOf(c); sb.append(if (i >= 0) trad[i] else c) }
         return sb.toString()
@@ -772,7 +772,7 @@ class MainActivity : AppCompatActivity() {
                        var arranger: String = "", var producer: String = "")
 
     private fun cleanName(raw: String): String =
-        toTrad(raw.replace(Regex("\\[\\[([^\\]|]+)\\|?[^\\]]*\\]\\]"), "$1")
+        toTrad(raw.replace(Regex("\\[\\[(?:[^\\]|]+\\|)?([^\\]]+)\\]\\]"), "$1")
             .replace(Regex("<[^>]+>"), "").replace("''" + "'", "").trim()
             .trim('[', ']', ' ', '、', ','))
 

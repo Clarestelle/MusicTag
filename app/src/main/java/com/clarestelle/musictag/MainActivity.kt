@@ -123,6 +123,7 @@ class MainActivity : AppCompatActivity() {
         listCard.addView(scanBtn); listCard.addView(batchBtn); listCard.addView(songList)
         batchBtn.setOnClickListener { batchTag() }
         root.addView(listCard)
+        listCard.tag = "page_songs"
 
         val editCard = card()
         editCard.addView(heading("💖 編輯標籤"))
@@ -154,7 +155,26 @@ class MainActivity : AppCompatActivity() {
         editCard.addView(candidateList)
         editCard.addView(lyricsIn); editCard.addView(saveBtn)
         root.addView(editCard)
-        setContentView(ScrollView(this).apply { addView(root) })
+        editCard.tag = "page_edit"; editCard.visibility = android.view.View.GONE
+        val tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun tab(label: String, showEdit: Boolean): Button = Button(this).apply {
+            text = label; textSize = 18f; isAllCaps = false
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(8, 0, 8, 0) }
+            setPadding(0, 40, 0, 40)
+            background = GradientDrawable().apply { setColor(if (showEdit) purple else deepPink); cornerRadius = 999f }
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                listCard.visibility = if (showEdit) android.view.View.GONE else android.view.View.VISIBLE
+                editCard.visibility = if (showEdit) android.view.View.VISIBLE else android.view.View.GONE
+            }
+        }
+        tabBar.addView(tab("🎧 歌曲", false)); tabBar.addView(tab("💖 編輯", true))
+        val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        outer.addView(ScrollView(this).apply { addView(root) },
+            LinearLayout.LayoutParams(-1, 0, 1f))
+        outer.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(32, 16, 32, 32) })
+        setContentView(outer)
 
         scanBtn.setOnClickListener { scanLocalSongs() }
         pickBtn.setOnClickListener {
@@ -256,6 +276,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) }
                     setOnClickListener {
+                        (root.findViewWithTag<android.view.View>("page_edit"))?.visibility = android.view.View.VISIBLE
+                        (root.findViewWithTag<android.view.View>("page_songs"))?.visibility = android.view.View.GONE
                         val uri = ContentUris.withAppendedId(
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
                         loadSong(uri, "$t.mp3")

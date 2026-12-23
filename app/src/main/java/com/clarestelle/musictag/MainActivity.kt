@@ -291,6 +291,14 @@ class MainActivity : AppCompatActivity() {
                         setColor(Color.parseColor("#FFF5F8")); cornerRadius = 28f
                     }
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) }
+                    setOnLongClickListener {
+                        val uri = ContentUris.withAppendedId(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "audio/*")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }) }
+                        true
+                    }
                     setOnClickListener {
                         pageEdit?.visibility = android.view.View.VISIBLE; pageSongs?.visibility = android.view.View.GONE
                         val uri = ContentUris.withAppendedId(

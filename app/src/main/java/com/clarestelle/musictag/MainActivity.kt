@@ -122,9 +122,22 @@ class MainActivity : AppCompatActivity() {
         listCard.addView(heading("🎧 本機歌曲"))
         val scanBtn = pillButton("📂 掃描本機音樂", purple)
         songList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val filterIn = field("🔍 搜尋歌曲/歌手/專輯")
         val batchBtn = pillButton("✨ 批次補標籤（列表全部）", deepPink)
-        listCard.addView(scanBtn); listCard.addView(batchBtn); listCard.addView(songList)
+        listCard.addView(scanBtn); listCard.addView(filterIn); listCard.addView(batchBtn); listCard.addView(songList)
         batchBtn.setOnClickListener { batchTag() }
+        filterIn.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable?) {
+                val q = e?.toString()?.trim()?.lowercase() ?: ""
+                for (i in 0 until songList.childCount) {
+                    val v = songList.getChildAt(i) as? TextView ?: continue
+                    v.visibility = if (q.isEmpty() || v.text.toString().lowercase().contains(q))
+                        android.view.View.VISIBLE else android.view.View.GONE
+                }
+            }
+            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+        })
         root.addView(listCard)
         pageSongs = listCard
 

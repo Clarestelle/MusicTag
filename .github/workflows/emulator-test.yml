@@ -1,0 +1,70 @@
+name: Emulator Test MusicTag
+
+on:
+  workflow_run:
+    workflows: ["Build MusicTag"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "要測試的 Build run id（留空用最新觸發的那次）"
+        required: false
+        default: "51372500209"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  emulator:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: MusicTag-*-release
+          merge-multiple: true
+          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate test songs
+        run: |
+          mkdir -p test-songs
+          ffmpeg -y -f lavfi -i "sine=frequency=440:duration=35" \
+            -metadata title="晴天" -metadata artist="周杰倫" -metadata album="葉惠美" \
+            -id3v2_version 3 -codec:a libmp3lame -b:a 64k test-songs/qingtian.mp3
+          ffmpeg -y -f lavfi -i "sine=frequency=523:duration=35" \
+            -metadata title="Love Story" -metadata artist="Taylor Swift" -metadata album="Fearless" \
+            -id3v2_version 3 -codec:a libmp3lame -b:a 64k test-songs/love-story.mp3
+          ffmpeg -y -f lavfi -i "sine=frequency=659:duration=35" \
+            -metadata title="Unknown Demo" \
+            -id3v2_version 3 -codec:a libmp3lame -b:a 64k test-songs/unknown-demo.mp3
+          ls -lh *.apk test-songs/
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run emulator smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: bash scripts/emulator-smoke.sh
+
+      - name: Upload emulator report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-report-${{ github.run_number }}
+          path: emulator-report/

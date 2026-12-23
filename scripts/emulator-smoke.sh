@@ -193,6 +193,7 @@ if tap_text "晴天"; then
       shot 05b-writeback; dump_ui 05b-writeback; print_ui_texts writeback
       if ui_contains "標籤寫回原檔案完成"; then note "PASS: 標籤寫回原檔案"; else note "FAIL: 標籤沒寫回原檔案"; FAIL=1; fi
       note "歌詞資料夾: $(adb shell ls /sdcard/Download/MusicTagLyrics/ 2>&1 | tr -d '\r' | tr '\n' ' ')"
+      note "歌詞檔頭: $(adb shell head -n 8 /sdcard/Download/MusicTagLyrics/qingtian.lrc 2>&1 | tr -d '\r' | tr '\n' '|')"
       if adb shell ls /sdcard/Download/MusicTagLyrics/qingtian.lrc >/dev/null 2>&1; then
         note "PASS: 歌詞 .lrc 與歌曲檔名同名 (qingtian.lrc)"
       else

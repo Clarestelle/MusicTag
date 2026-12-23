@@ -34,6 +34,7 @@ jobs:
 
       - name: Generate test songs
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           mkdir -p test-songs
           ffmpeg -y -f lavfi -i "sine=frequency=440:duration=35" \
             -metadata title="晴天" -metadata artist="周杰倫" -metadata album="葉惠美" \

@@ -124,9 +124,11 @@ class MainActivity : AppCompatActivity() {
         val scanBtn = pillButton("📂 掃描本機音樂", purple)
         songList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val filterIn = field("🔍 搜尋歌曲/歌手/專輯")
-        val batchBtn = pillButton("✨ 批次補標籤（列表全部）", deepPink)
-        listCard.addView(scanBtn); listCard.addView(filterIn); listCard.addView(batchBtn); listCard.addView(songList)
+        val batchBtn = pillButton("✨ 批次匹配標籤", deepPink)
+        val batchLyricsBtn = pillButton("🎤 批次匹配歌詞", purple)
+        listCard.addView(scanBtn); listCard.addView(filterIn); listCard.addView(batchBtn); listCard.addView(batchLyricsBtn); listCard.addView(songList)
         batchBtn.setOnClickListener { batchTag() }
+        batchLyricsBtn.setOnClickListener { batchLyrics() }
         filterIn.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(e: android.text.Editable?) {
                 val q = e?.toString()?.trim()?.lowercase() ?: ""
@@ -536,6 +538,28 @@ class MainActivity : AppCompatActivity() {
                 status.text = "批次補標籤中… $done/${localSongs.size}（成功 $ok）✨"
             }
             status.text = "批次完成 ✅ 成功 $ok/${localSongs.size}，歌詞在 Download/MusicTagLyrics 🎤"
+        }
+    }
+
+    /** 批次匹配歌詞：只存同名 .lrc，不改標籤 */
+    private fun batchLyrics() {
+        if (localSongs.isEmpty()) { status.text = "先掃描本機音樂 🎧"; return }
+        status.text = "批次匹配歌詞中… 共 ${localSongs.size} 首 🎤"
+        CoroutineScope(Dispatchers.Main).launch {
+            var done = 0; var ok = 0
+            for ((_, t, a) in localSongs) {
+                val artist = a.substringBefore("\u0001")
+                val got = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val r = fetchSources(t, artist)
+                        if (r.lyrics.isEmpty()) false
+                        else saveLyricsLrc(t, r.lyrics) != null
+                    }.getOrDefault(false)
+                }
+                done++; if (got) ok++
+                status.text = "批次匹配歌詞中… $done/${localSongs.size}（成功 $ok）🎤"
+            }
+            status.text = "歌詞批次完成 ✅ 成功 $ok/${localSongs.size}，在 Download/MusicTagLyrics 🎤"
         }
     }
 

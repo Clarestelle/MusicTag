@@ -124,11 +124,30 @@ class MainActivity : AppCompatActivity() {
         val scanBtn = pillButton("📂 掃描本機音樂", purple)
         songList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val filterIn = field("🔍 搜尋歌曲/歌手/專輯")
+        val groupBtn = pillButton("💿 依專輯分組 / 🎤 依歌手分組", pink)
         val batchBtn = pillButton("✨ 批次匹配標籤", deepPink)
         val batchLyricsBtn = pillButton("🎤 批次匹配歌詞", purple)
-        listCard.addView(scanBtn); listCard.addView(filterIn); listCard.addView(batchBtn); listCard.addView(batchLyricsBtn); listCard.addView(songList)
+        listCard.addView(scanBtn); listCard.addView(filterIn); listCard.addView(groupBtn); listCard.addView(batchBtn); listCard.addView(batchLyricsBtn); listCard.addView(songList)
         batchBtn.setOnClickListener { batchTag() }
         batchLyricsBtn.setOnClickListener { batchLyrics() }
+        var groupByAlbum = true
+        groupBtn.setOnClickListener {
+            groupByAlbum = !groupByAlbum
+            val groups = localSongs.groupBy { (_, _, a) ->
+                if (groupByAlbum) a.substringAfter("\u0001", "未知專輯")
+                else a.substringBefore("\u0001").ifEmpty { "未知歌手" } }
+            songList.removeAllViews()
+            for ((g, songs) in groups.toSortedMap()) {
+                songList.addView(TextView(this).apply {
+                    text = (if (groupByAlbum) "💿 " else "🎤 ") + g + "（${songs.size} 首）"
+                    textSize = 17f; setTextColor(deepPink); typeface = Typeface.DEFAULT_BOLD
+                    setPadding(16, 28, 16, 12) })
+                for ((_, t, a) in songs) songList.addView(TextView(this).apply {
+                    text = "🎵 $t — ${a.substringBefore("\u0001")}"; textSize = 15f
+                    setTextColor(ink); setPadding(28, 20, 28, 20) })
+            }
+            status.text = if (groupByAlbum) "依專輯分組 💿" else "依歌手分組 🎤"
+        }
         filterIn.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(e: android.text.Editable?) {
                 val q = e?.toString()?.trim()?.lowercase() ?: ""

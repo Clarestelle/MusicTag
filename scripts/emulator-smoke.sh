@@ -22,14 +22,14 @@ adb shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
 
 shot() { adb exec-out screencap -p > "$REPORT/$1.png" 2>/dev/null || true; }
 dump_ui() {
-  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml "$REPORT/$1.xml" >/dev/null 2>&1 || true
+  adb shell uiautomator dump /data/local/tmp/window_dump.xml >/dev/null 2>&1 || true
+  adb pull /data/local/tmp/window_dump.xml "$REPORT/$1.xml" >/dev/null 2>&1 || true
 }
 # tap_text <文字> [bottom]：依 UI 階層找文字中心點點下去，精確匹配優先
 tap_text() {
   local needle="$1" mode="${2:-first}"
-  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml /tmp/window_dump.xml >/dev/null 2>&1 || true
+  adb shell uiautomator dump /data/local/tmp/window_dump.xml >/dev/null 2>&1 || true
+  adb pull /data/local/tmp/window_dump.xml /tmp/window_dump.xml >/dev/null 2>&1 || true
   local xy
   xy="$(NEEDLE="$needle" MODE="$mode" python3 - <<'PY'
 import os, re, sys
@@ -63,9 +63,27 @@ PY
   adb shell input tap $xy
   return 0
 }
+print_ui_texts() {
+  adb shell uiautomator dump /data/local/tmp/window_dump.xml >/dev/null 2>&1 || true
+  adb pull /data/local/tmp/window_dump.xml /tmp/window_dump.xml >/dev/null 2>&1 || true
+  note "畫面文字[$1]: $(python3 - <<'PY' 2>/dev/null
+import xml.etree.ElementTree as ET
+try:
+    root = ET.parse("/tmp/window_dump.xml").getroot()
+    texts = []
+    for n in root.iter("node"):
+        t = (n.get("text") or "").strip()
+        if t and t not in texts:
+            texts.append(t)
+    print(" | ".join(texts[:40]) if texts else "(空)")
+except Exception as e:
+    print(f"(dump 解析失敗: {e})")
+PY
+)"
+}
 ui_contains() {
-  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
-  adb pull /sdcard/window_dump.xml /tmp/window_dump.xml >/dev/null 2>&1 || true
+  adb shell uiautomator dump /data/local/tmp/window_dump.xml >/dev/null 2>&1 || true
+  adb pull /data/local/tmp/window_dump.xml /tmp/window_dump.xml >/dev/null 2>&1 || true
   grep -q "$1" /tmp/window_dump.xml
 }
 
@@ -90,20 +108,26 @@ adb shell pm clear "$PKG" >/dev/null 2>&1 || true
 adb logcat -c || true
 adb shell am start -n "$PKG/.MainActivity" >/dev/null
 sleep 4
-shot 01-first-launch; dump_ui 01-first-launch
+shot 01-first-launch; dump_ui 01-first-launch; print_ui_texts first-launch
 
 if ui_contains "Allow"; then
   note "首次開啟有跳音樂權限窗"
   tap_text "Allow" || tap_text "允許" || true
   sleep 4
 else
-  note "WARN: 首次開啟沒看到權限窗（可能已授權或流程有問題）"
+  note "WARN: 首次開啟沒看到權限窗，改用 adb 直接授權繼續測後面流程"
+  adb shell pm grant "$PKG" android.permission.READ_MEDIA_AUDIO || true
+  adb shell am force-stop "$PKG" || true
+  adb shell am start -n "$PKG/.MainActivity" >/dev/null
+  sleep 4
+  tap_text "掃描" || true
+  sleep 5
 fi
-shot 02-songs; dump_ui 02-songs
+shot 02-songs; dump_ui 02-songs; print_ui_texts songs
 
 if ! ui_contains "晴天"; then
   note "列表還沒看到測試歌，按一次掃描"
-  tap_text "掃描本機音樂" || true
+  tap_text "掃描" || true
   sleep 5
   shot 02b-songs-after-scan; dump_ui 02b-songs-after-scan
 fi
@@ -130,14 +154,14 @@ else
   note "FAIL: 點不到測試歌"; FAIL=1
 fi
 
-if tap_text "⚙️ 設定" bottom; then
+if tap_text "設定" bottom; then
   sleep 2
   shot 06-settings; dump_ui 06-settings
   note "PASS: 進設定頁"
 else
   note "FAIL: 點不到設定頁籤"; FAIL=1
 fi
-if tap_text "🎧 歌曲" bottom; then
+if tap_text "歌曲" bottom; then
   sleep 2
   shot 07-back-to-songs; dump_ui 07-back-to-songs
   if ui_contains "保存設定"; then

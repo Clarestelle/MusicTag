@@ -51,7 +51,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var candidateList: LinearLayout
     private var pageSongs: android.view.View? = null
     private var pageEdit: android.view.View? = null
-    private var localSongs: List<Triple<Long, String, String>> = emptyList()
+    private var pageSettings: android.view.View? = null
+    private var localSongs: List<Song> = emptyList()
     private var localAlbums: List<String> = emptyList()
 
     private var pickedFile: File? = null
@@ -133,18 +134,29 @@ class MainActivity : AppCompatActivity() {
         var groupByAlbum = true
         groupBtn.setOnClickListener {
             groupByAlbum = !groupByAlbum
-            val groups = localSongs.groupBy { (_, _, a) ->
-                if (groupByAlbum) a.substringAfter("\u0001", "未知專輯")
-                else a.substringBefore("\u0001").ifEmpty { "未知歌手" } }
+            val groups = localSongs.groupBy { song ->
+                if (groupByAlbum) song.album.ifEmpty { "未知專輯" }
+                else song.artist.ifEmpty { "未知歌手" } }
             songList.removeAllViews()
             for ((g, songs) in groups.toSortedMap()) {
                 songList.addView(TextView(this).apply {
                     text = (if (groupByAlbum) "💿 " else "🎤 ") + g + "（${songs.size} 首）"
                     textSize = 17f; setTextColor(deepPink); typeface = Typeface.DEFAULT_BOLD
                     setPadding(16, 28, 16, 12) })
-                for ((_, t, a) in songs) songList.addView(TextView(this).apply {
-                    text = "🎵 $t — ${a.substringBefore("\u0001")}"; textSize = 15f
-                    setTextColor(ink); setPadding(28, 20, 28, 20) })
+                for (song in songs) songList.addView(TextView(this).apply {
+                    text = "🎵 ${song.title} — ${song.artist}"; textSize = 15f
+                    setTextColor(ink); setPadding(28, 28, 28, 28)
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#FFF5F8")); cornerRadius = 28f }
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) }
+                    setOnClickListener {
+                        pageEdit?.visibility = android.view.View.VISIBLE
+                        pageSongs?.visibility = android.view.View.GONE
+                        pageSettings?.visibility = android.view.View.GONE
+                        loadSong(ContentUris.withAppendedId(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id),
+                            song.fileName.ifEmpty { "${song.title}.mp3" })
+                    } })
             }
             status.text = if (groupByAlbum) "依專輯分組 💿" else "依歌手分組 🎤"
         }
@@ -205,6 +217,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 listCard.visibility = if (showEdit) android.view.View.GONE else android.view.View.VISIBLE
                 editCard.visibility = if (showEdit) android.view.View.VISIBLE else android.view.View.GONE
+                pageSettings?.visibility = android.view.View.GONE
             }
         }
         tabBar.addView(tab("🎧 歌曲", false)); tabBar.addView(tab("💖 編輯", true))
@@ -229,7 +242,7 @@ class MainActivity : AppCompatActivity() {
         }
         settingsCard.addView(lyricsDirIn); settingsCard.addView(minSecIn)
         settingsCard.addView(tradSwitch); settingsCard.addView(saveSettingsBtn)
-        settingsCard.visibility = android.view.View.GONE
+        pageSettings = settingsCard; settingsCard.visibility = android.view.View.GONE
         root.addView(settingsCard)
         val settingsTab = Button(this).apply {
             text = "⚙️ 設定"; textSize = 18f; isAllCaps = false
@@ -323,16 +336,19 @@ class MainActivity : AppCompatActivity() {
         status.text = "掃描中…"
         CoroutineScope(Dispatchers.Main).launch {
             val songs = withContext(Dispatchers.IO) {
-                val list = mutableListOf<Triple<Long, String, String>>()
+                val list = mutableListOf<Song>()
                 contentResolver.query(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
-                        MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM),
+                        MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
+                        MediaStore.Audio.Media.DISPLAY_NAME),
                     "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > ${getSharedPreferences("musictag", MODE_PRIVATE).getInt("min_sec", 30) * 1000}", null,
                     "${MediaStore.Audio.Media.TITLE} ASC"
                 )?.use { c ->
                     while (c.moveToNext() && list.size < 2000) {
-                        list.add(Triple(c.getLong(0), c.getString(1) ?: "", (c.getString(2) ?: "") + "\u0001" + (c.getString(3) ?: "")))
+                        list.add(Song(c.getLong(0), c.getString(1) ?: "",
+                            c.getString(2) ?: "", c.getString(3) ?: "",
+                            c.getString(4) ?: ""))
                     }
                 }
                 list
@@ -341,9 +357,9 @@ class MainActivity : AppCompatActivity() {
             songList.removeAllViews()
             if (songs.isEmpty()) { status.text = "沒掃到本機音樂 🎧"; return@launch }
             status.text = "掃到 ${songs.size} 首，點一首載入 🎵"
-            for ((id, t, a) in songs) {
+            for (song in songs) {
                 songList.addView(TextView(this@MainActivity).apply {
-                    text = "🎵 $t — ${a.substringBefore("\u0001")}《${a.substringAfter("\u0001", "")}》"; textSize = 15f; setTextColor(ink)
+                    text = "🎵 ${song.title} — ${song.artist}《${song.album}》"; textSize = 15f; setTextColor(ink)
                     setPadding(28, 24, 28, 24)
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#FFF5F8")); cornerRadius = 28f
@@ -351,17 +367,17 @@ class MainActivity : AppCompatActivity() {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) }
                     setOnLongClickListener {
                         val uri = ContentUris.withAppendedId(
-                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
                         runCatching { startActivity(Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(uri, "audio/*")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }) }
                         true
                     }
                     setOnClickListener {
-                        pageEdit?.visibility = android.view.View.VISIBLE; pageSongs?.visibility = android.view.View.GONE
+                        pageEdit?.visibility = android.view.View.VISIBLE; pageSongs?.visibility = android.view.View.GONE; pageSettings?.visibility = android.view.View.GONE
                         val uri = ContentUris.withAppendedId(
-                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-                        loadSong(uri, "$t.mp3")
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
+                        loadSong(uri, song.fileName.ifEmpty { "${song.title}.mp3" })
                     }
                 })
             }
@@ -449,6 +465,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun toTrad(t: String): String {
         if (t.isEmpty()) return t
+        if (!getSharedPreferences("musictag", MODE_PRIVATE)
+                .getBoolean("to_trad", true)) return t
         val simp = "爱国乐时来说这个为与对过还会后里么无开关发现点长门问间听见风云梦泪伤离别远边飞马鸟鱼龙凤红绿蓝黄银铁钱买卖书读写话语谁谢让给从当将应该样种条场处备复实际记怀恋愿岁颜顾头脸脚灵气声响静动轻难简单双错丽帅强热凉暖阴阳雾灯影镜窗墙桥车船"
         val trad = "愛國樂時來說這個為與對過還會後裡麼無開關發現點長門問間聽見風雲夢淚傷離別遠邊飛馬鳥魚龍鳳紅綠藍黃銀鐵錢買賣書讀寫話語誰謝讓給從當將應該樣種條場處備復實際記懷戀願歲顏顧頭臉腳靈氣聲響靜動輕難簡單雙錯麗帥強熱涼暖陰陽霧燈影鏡窗牆橋車船"
         val sb = StringBuilder(t.length)
@@ -534,8 +552,8 @@ class MainActivity : AppCompatActivity() {
     private fun batchTag() {
         if (localSongs.isEmpty()) { status.text = "先掃描本機音樂 🎧"; return }
         if (Build.VERSION.SDK_INT >= 30) {
-            val uris = localSongs.map { (id, _, _) -> ContentUris.withAppendedId(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id) }
+            val uris = localSongs.map { song -> ContentUris.withAppendedId(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id) }
             pendingBatchAfterConsent = true
             status.text = "先允許寫入這些歌曲，批次才改得了標籤 🎧"
             runCatching {
@@ -552,12 +570,12 @@ class MainActivity : AppCompatActivity() {
         status.text = "批次補標籤中… 共 ${localSongs.size} 首 ✨"
         CoroutineScope(Dispatchers.Main).launch {
             var done = 0; var ok = 0
-            for ((id, t, a) in localSongs) {
+            for (song in localSongs) {
                 val uri = ContentUris.withAppendedId(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
                 val success = withContext(Dispatchers.IO) {
                     runCatching {
-                        val r = fetchSources(t, a)
+                        val r = fetchSources(song.title, song.artist)
                         if (r.sources.isEmpty()) return@runCatching false
                         val tmp = File(cacheDir, "batch.mp3")
                         contentResolver.openInputStream(uri)?.use { input ->
@@ -585,14 +603,15 @@ class MainActivity : AppCompatActivity() {
                             tmp.inputStream().use { it.copyTo(out) }
                         } ?: return@runCatching false
                         if (r.lyrics.isNotEmpty())
-                            saveLyricsLrc(t.ifEmpty { r.title }, r.lyrics)
+                            saveLyricsLrc(song.fileName.substringBeforeLast('.')
+                                .ifEmpty { song.title.ifEmpty { r.title } }, r.lyrics)
                         true
                     }.getOrDefault(false)
                 }
                 done++; if (success) ok++
                 status.text = "批次補標籤中… $done/${localSongs.size}（成功 $ok）✨"
             }
-            status.text = "批次完成 ✅ 成功 $ok/${localSongs.size}，歌詞在 Download/MusicTagLyrics 🎤"
+            status.text = "批次完成 ✅ 成功 $ok/${localSongs.size}，歌詞在 Download/${lyricsDir()} 🎤"
         }
     }
 
@@ -602,21 +621,29 @@ class MainActivity : AppCompatActivity() {
         status.text = "批次匹配歌詞中… 共 ${localSongs.size} 首 🎤"
         CoroutineScope(Dispatchers.Main).launch {
             var done = 0; var ok = 0
-            for ((_, t, a) in localSongs) {
-                val artist = a.substringBefore("\u0001")
+            for (song in localSongs) {
                 val got = withContext(Dispatchers.IO) {
                     runCatching {
-                        val r = fetchSources(t, artist)
+                        val r = fetchSources(song.title, song.artist)
                         if (r.lyrics.isEmpty()) false
-                        else saveLyricsLrc(t, r.lyrics) != null
+                        else saveLyricsLrc(song.fileName.substringBeforeLast('.')
+                            .ifEmpty { song.title }, r.lyrics) != null
                     }.getOrDefault(false)
                 }
                 done++; if (got) ok++
                 status.text = "批次匹配歌詞中… $done/${localSongs.size}（成功 $ok）🎤"
             }
-            status.text = "歌詞批次完成 ✅ 成功 $ok/${localSongs.size}，在 Download/MusicTagLyrics 🎤"
+            status.text = "歌詞批次完成 ✅ 成功 $ok/${localSongs.size}，在 Download/${lyricsDir()} 🎤"
         }
     }
+
+    data class Song(val id: Long, val title: String, val artist: String,
+                    val album: String, val fileName: String)
+
+    private fun lyricsDir(): String =
+        getSharedPreferences("musictag", MODE_PRIVATE)
+            .getString("lyrics_dir", "MusicTagLyrics")?.trim()
+            ?.ifEmpty { "MusicTagLyrics" } ?: "MusicTagLyrics"
 
     data class Result(var title: String = "", var artist: String = "", var album: String = "",
                       var year: String = "", var genre: String = "", var track: String = "",
@@ -703,7 +730,7 @@ class MainActivity : AppCompatActivity() {
             .replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".lrc"
         return runCatching {
             if (Build.VERSION.SDK_INT >= 29) {
-                val rel = "Download/MusicTagLyrics/"
+                val rel = "Download/${lyricsDir()}/"
                 contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.Downloads._ID),
                     "${MediaStore.Downloads.DISPLAY_NAME} = ? AND " +
@@ -724,10 +751,10 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.openOutputStream(uri, "wt")?.use {
                     it.write(text.toByteArray(Charsets.UTF_8))
                 } ?: return@runCatching null
-                "Download/MusicTagLyrics/$name"
+                "Download/${lyricsDir()}/$name"
             } else {
                 val dir = File(android.os.Environment.getExternalStoragePublicDirectory(
-                    android.os.Environment.DIRECTORY_DOWNLOADS), "MusicTagLyrics")
+                    android.os.Environment.DIRECTORY_DOWNLOADS), lyricsDir())
                 dir.mkdirs()
                 val f = File(dir, name)
                 f.writeText(text)

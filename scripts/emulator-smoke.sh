@@ -172,7 +172,7 @@ fi
 if tap_text "晴天"; then
   sleep 3
   shot 03-edit; dump_ui 03-edit
-  if ui_contains "編輯標籤"; then note "PASS: 點歌進編輯頁"; else note "FAIL: 點歌沒進編輯頁"; FAIL=1; fi
+  if ui_contains "寫回原檔案"; then note "PASS: 點歌進編輯頁"; else note "FAIL: 點歌沒進編輯頁"; FAIL=1; fi
   if tap_text "多源搜尋"; then
     note "搜尋中，等網路結果…"
     sleep 20

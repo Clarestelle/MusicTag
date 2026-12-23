@@ -20,6 +20,20 @@ import android.provider.OpenableColumns
 import android.view.Gravity
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.color.DynamicColors
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import androidx.core.app.ActivityCompat
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
@@ -43,7 +57,9 @@ class MainActivity : AppCompatActivity() {
     private val fetchCache = java.util.concurrent.ConcurrentHashMap<String, Result>()
 
     private lateinit var status: TextView
-    private lateinit var songList: LinearLayout
+    private lateinit var songAdapter: SongAdapter
+    private lateinit var navBar: com.google.android.material.navigation.NavigationBarView
+    private var currentPage = 0
     private lateinit var titleIn: EditText
     private lateinit var artistIn: EditText
     private lateinit var albumIn: EditText
@@ -71,207 +87,268 @@ class MainActivity : AppCompatActivity() {
     private val purple = Color.parseColor("#BA68C8")
     private val ink = Color.parseColor("#5D4037")
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply {
-            setColor(Color.WHITE); cornerRadius = 48f
-            setStroke(3, Color.parseColor("#F8BBD0"))
-        }
-        setPadding(48, 40, 48, 40)
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 36) }
+        setPadding(dp(16), dp(16), dp(16), dp(16))
     }
 
     private fun heading(text: String): TextView = TextView(this).apply {
-        this.text = text; textSize = 19f; setTextColor(deepPink)
-        typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, 20)
+        this.text = text; textSize = 20f
+        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
+        setPadding(0, 0, 0, dp(12))
     }
 
-    private fun field(hint: String): EditText = EditText(this).apply {
-        this.hint = hint; textSize = 17f; setTextColor(ink)
-        background = GradientDrawable().apply {
-            setColor(Color.parseColor("#FFF5F8")); cornerRadius = 32f
-            setStroke(2, Color.parseColor("#F8BBD0"))
+    private fun field(hint: String): EditText {
+        val input = TextInputEditText(this).apply { textSize = 16f }
+        val layout = TextInputLayout(this, null,
+            com.google.android.material.R.attr.textInputOutlinedStyle).apply {
+            this.hint = hint
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 0, 0, dp(12)) }
+            addView(input)
         }
-        setPadding(40, 36, 40, 36)
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 20) }
+        input.tag = layout
+        return input
     }
 
-    private fun pillButton(text: String, color: Int): Button = Button(this).apply {
-        this.text = text; textSize = 18f; setTextColor(Color.WHITE)
-        typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
-        background = GradientDrawable().apply { setColor(color); cornerRadius = 999f }
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 8, 0, 8) }
-        setPadding(0, 44, 0, 44)
+    private fun fieldView(input: EditText): android.view.View =
+        (input.tag as? android.view.View) ?: input
+
+    private fun pillButton(text: String, color: Int): Button =
+        MaterialButton(this).apply {
+            this.text = text; textSize = 16f; isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, dp(4), 0, dp(4)) }
+            setPadding(0, dp(14), 0, dp(14))
+        }
+
+    private fun showPage(page: Int) {
+        currentPage = page
+        pageSongs?.visibility = if (page == 0) android.view.View.VISIBLE else android.view.View.GONE
+        pageEdit?.visibility = if (page == 1) android.view.View.VISIBLE else android.view.View.GONE
+        pageSettings?.visibility = if (page == 2) android.view.View.VISIBLE else android.view.View.GONE
+        if (::navBar.isInitialized) navBar.selectedItemId = page + 1
+    }
+
+    /** 歌曲列表：RecyclerView 標準列表，點按進編輯、長按試聽 */
+    inner class SongAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        var items: List<Any> = emptyList()
+        fun submit(list: List<Any>) { items = list; notifyDataSetChanged() }
+        override fun getItemViewType(position: Int) = if (items[position] is Song) 1 else 0
+        override fun getItemCount() = items.size
+        override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int):
+                RecyclerView.ViewHolder {
+            val tv = TextView(parent.context).apply {
+                layoutParams = RecyclerView.LayoutParams(-1, -2)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                if (viewType == 1) {
+                    val out = android.util.TypedValue()
+                    theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
+                    setBackgroundResource(out.resourceId)
+                    isClickable = true; isFocusable = true
+                }
+            }
+            return object : RecyclerView.ViewHolder(tv) {}
+        }
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            val tv = holder.itemView as TextView
+            when (val item = items[position]) {
+                is Song -> {
+                    tv.text = "${item.title}\n${item.artist}《${item.album}》"
+                    tv.textSize = 16f
+                    tv.setOnClickListener {
+                        showPage(1)
+                        loadSong(ContentUris.withAppendedId(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id),
+                            item.fileName.ifEmpty { "${item.title}.mp3" })
+                    }
+                    tv.setOnLongClickListener {
+                        val uri = ContentUris.withAppendedId(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id)
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "audio/*")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }) }
+                        true
+                    }
+                }
+                else -> {
+                    tv.text = item.toString(); tv.textSize = 15f
+                    typefaceBold(tv)
+                    tv.setOnClickListener(null)
+                }
+            }
+        }
+        private fun typefaceBold(tv: TextView) { tv.typeface = Typeface.DEFAULT_BOLD }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(44, 56, 44, 56)
-        }
-        root.addView(TextView(this).apply {
-            text = "🌸 音樂標籤 🎀"; textSize = 30f; setTextColor(deepPink)
-            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 8)
-        })
-        root.addView(TextView(this).apply {
-            text = "多源補標籤・歌詞・封面 ✨"; textSize = 14f
-            setTextColor(purple); gravity = Gravity.CENTER; setPadding(0, 0, 0, 36)
-        })
-        status = TextView(this).apply {
-            text = "選一首歌開始 🎵"; textSize = 15f; setTextColor(ink)
-            gravity = Gravity.CENTER; setPadding(0, 0, 0, 28)
-        }
-        root.addView(status)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        val listCard = card()
-        listCard.addView(heading("🎧 本機歌曲"))
-        val scanBtn = pillButton("📂 掃描本機音樂", purple)
-        songList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val filterIn = field("🔍 搜尋歌曲/歌手/專輯")
-        val groupBtn = pillButton("💿 依專輯分組 / 🎤 依歌手分組", pink)
-        val batchBtn = pillButton("✨ 批次匹配標籤", deepPink)
-        val batchLyricsBtn = pillButton("🎤 批次匹配歌詞", purple)
-        listCard.addView(scanBtn); listCard.addView(filterIn); listCard.addView(groupBtn); listCard.addView(batchBtn); listCard.addView(batchLyricsBtn); listCard.addView(songList)
-        batchBtn.setOnClickListener { batchTag() }
-        batchLyricsBtn.setOnClickListener { batchLyrics() }
-        var groupByAlbum = false  // 第一次點先專輯分組，再點切歌手
-        groupBtn.setOnClickListener {
+        val toolbar = MaterialToolbar(this).apply {
+            title = "音樂標籤"
+            subtitle = "多源補標籤・歌詞・封面"
+        }
+        status = TextView(this).apply {
+            text = "選一首歌開始"
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+
+        // 歌曲頁：搜尋＋動作 chips＋下拉掃描＋RecyclerView
+        val songsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val filterIn = field("搜尋歌曲/歌手/專輯")
+        songsPage.addView(fieldView(filterIn).apply {
+            (layoutParams as LinearLayout.LayoutParams).setMargins(dp(16), dp(8), dp(16), 0)
+        })
+        var groupByAlbum = false
+        val chips = ChipGroup(this).apply {
+            isSingleLine = false
+            setPadding(dp(16), 0, dp(16), dp(4))
+        }
+        fun actionChip(label: String, action: () -> Unit) {
+            chips.addView(Chip(this).apply {
+                text = label; isCheckable = false
+                setOnClickListener { action() }
+            })
+        }
+        actionChip("掃描本機音樂") { scanLocalSongs() }
+        actionChip("依專輯/歌手分組") {
             groupByAlbum = !groupByAlbum
             val groups = localSongs.groupBy { song ->
                 if (groupByAlbum) song.album.ifEmpty { "未知專輯" }
                 else song.artist.ifEmpty { "未知歌手" } }
-            songList.removeAllViews()
+            val items = mutableListOf<Any>()
             for ((g, songs) in groups.toSortedMap()) {
-                songList.addView(TextView(this).apply {
-                    text = (if (groupByAlbum) "💿 " else "🎤 ") + g + "（${songs.size} 首）"
-                    textSize = 17f; setTextColor(deepPink); typeface = Typeface.DEFAULT_BOLD
-                    setPadding(16, 28, 16, 12) })
-                for (song in songs) songList.addView(TextView(this).apply {
-                    text = "🎵 ${song.title} — ${song.artist}"; textSize = 15f
-                    setTextColor(ink); setPadding(28, 28, 28, 28)
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#FFF5F8")); cornerRadius = 28f }
-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) }
-                    setOnClickListener {
-                        pageEdit?.visibility = android.view.View.VISIBLE
-                        pageSongs?.visibility = android.view.View.GONE
-                        pageSettings?.visibility = android.view.View.GONE
-                        loadSong(ContentUris.withAppendedId(
-                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id),
-                            song.fileName.ifEmpty { "${song.title}.mp3" })
-                    } })
+                items.add("$g（${songs.size} 首）"); items.addAll(songs)
             }
-            status.text = if (groupByAlbum) "依專輯分組 💿" else "依歌手分組 🎤"
+            songAdapter.submit(items)
+            status.text = if (groupByAlbum) "依專輯分組" else "依歌手分組"
         }
+        actionChip("批次匹配標籤") { batchTag() }
+        actionChip("批次匹配歌詞") { batchLyrics() }
+        songsPage.addView(chips)
+        songAdapter = SongAdapter()
+        val recycler = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = songAdapter
+            setHasFixedSize(true)
+        }
+        val swipe = SwipeRefreshLayout(this).apply {
+            addView(recycler)
+            setOnRefreshListener { scanLocalSongs(); isRefreshing = false }
+        }
+        songsPage.addView(swipe, LinearLayout.LayoutParams(-1, 0, 1f))
+        pageSongs = songsPage
         filterIn.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(e: android.text.Editable?) {
                 val q = e?.toString()?.trim()?.lowercase() ?: ""
-                for (i in 0 until songList.childCount) {
-                    val v = songList.getChildAt(i) as? TextView ?: continue
-                    v.visibility = if (q.isEmpty() || v.text.toString().lowercase().contains(q))
-                        android.view.View.VISIBLE else android.view.View.GONE
-                }
+                songAdapter.submit(if (q.isEmpty()) localSongs else localSongs.filter {
+                    it.title.lowercase().contains(q) || it.artist.lowercase().contains(q) ||
+                        it.album.lowercase().contains(q) })
             }
             override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
             override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
         })
-        root.addView(listCard)
-        pageSongs = listCard
 
+        // 編輯頁
         val editCard = card()
-        editCard.addView(heading("💖 編輯標籤"))
         coverView = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(420, 420).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; setMargins(0, 0, 0, 24)
-            }
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FCE4EC")); cornerRadius = 48f
+            layoutParams = LinearLayout.LayoutParams(dp(200), dp(200)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; setMargins(0, 0, 0, dp(16))
             }
             scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = "封面，點按換圖"
         }
-        titleIn = field("歌名 🎵"); artistIn = field("歌手 🌷"); albumIn = field("專輯 💿")
+        val coverCard = MaterialCardView(this).apply {
+            radius = dp(16).toFloat(); cardElevation = dp(2).toFloat()
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; setMargins(0, 0, 0, dp(16)) }
+            addView(coverView)
+        }
+        titleIn = field("歌名"); artistIn = field("歌手"); albumIn = field("專輯")
         yearIn = field("年份"); genreIn = field("曲風"); trackIn = field("曲號")
-        lyricsIn = field("歌詞 🎤").apply {
+        lyricsIn = field("歌詞").apply {
             minLines = 5; maxLines = 8; gravity = Gravity.TOP
             isVerticalScrollBarEnabled = true
             movementMethod = android.text.method.ScrollingMovementMethod()
         }
-        val pickBtn = pillButton("🎵 從檔案選一首", pink)
-        val searchBtn = pillButton("🔍 多源搜尋標籤/歌詞/封面", deepPink)
-        val saveBtn = pillButton("💾 寫回原檔案", purple)
-        editCard.addView(coverView)
-        editCard.addView(titleIn); editCard.addView(artistIn); editCard.addView(albumIn)
+        val pickBtn = pillButton("從檔案選一首", pink)
+        val searchBtn = pillButton("多源搜尋標籤/歌詞/封面", deepPink)
+        val saveBtn = pillButton("寫回原檔案", purple)
+        editCard.addView(coverCard)
+        listOf(titleIn, artistIn, albumIn).forEach { editCard.addView(fieldView(it)) }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(yearIn, genreIn, trackIn).forEach {
-            it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(6, 0, 6, 20) }
-            row.addView(it)
+            fieldView(it).layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(4), 0, dp(4), dp(12)) }
+            row.addView(fieldView(it))
         }
         editCard.addView(row)
         editCard.addView(pickBtn); editCard.addView(searchBtn)
         candidateList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         editCard.addView(candidateList)
-        editCard.addView(lyricsIn); editCard.addView(saveBtn)
-        root.addView(editCard)
-        pageEdit = editCard; editCard.visibility = android.view.View.GONE
-        val tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun tab(label: String, showEdit: Boolean): Button = Button(this).apply {
-            text = label; textSize = 18f; isAllCaps = false
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(8, 0, 8, 0) }
-            setPadding(0, 40, 0, 40)
-            background = GradientDrawable().apply { setColor(if (showEdit) purple else deepPink); cornerRadius = 999f }
-            setTextColor(Color.WHITE)
-            setOnClickListener {
-                listCard.visibility = if (showEdit) android.view.View.GONE else android.view.View.VISIBLE
-                editCard.visibility = if (showEdit) android.view.View.VISIBLE else android.view.View.GONE
-                pageSettings?.visibility = android.view.View.GONE
-            }
-        }
-        tabBar.addView(tab("🎧 歌曲", false)); tabBar.addView(tab("💖 編輯", true))
+        editCard.addView(fieldView(lyricsIn)); editCard.addView(saveBtn)
+        val editScroll = ScrollView(this).apply { addView(editCard) }
+        pageEdit = editScroll; editScroll.visibility = android.view.View.GONE
+
+        // 設定頁
         val settingsCard = card()
-        settingsCard.addView(heading("⚙️ 設定"))
         val prefs = getSharedPreferences("musictag", MODE_PRIVATE)
         val lyricsDirIn = field("歌詞資料夾名（Download 下）").apply {
             setText(prefs.getString("lyrics_dir", "MusicTagLyrics")) }
         val minSecIn = field("掃描忽略秒數以下").apply {
             setText(prefs.getInt("min_sec", 30).toString()) }
-        val tradSwitch = Switch(this).apply {
-            text = "中文歌詞自動轉繁體"; textSize = 17f; setTextColor(ink)
+        val tradSwitch = MaterialSwitch(this).apply {
+            text = "中文歌詞自動轉繁體"; textSize = 16f
             isChecked = prefs.getBoolean("to_trad", true)
-            setPadding(8, 28, 8, 28) }
-        val saveSettingsBtn = pillButton("💾 保存設定", deepPink)
+            setPadding(0, dp(12), 0, dp(12)) }
+        val saveSettingsBtn = pillButton("保存設定", deepPink)
         saveSettingsBtn.setOnClickListener {
             prefs.edit()
                 .putString("lyrics_dir", lyricsDirIn.text.toString().trim().ifEmpty { "MusicTagLyrics" })
                 .putInt("min_sec", minSecIn.text.toString().toIntOrNull() ?: 30)
                 .putBoolean("to_trad", tradSwitch.isChecked).apply()
-            status.text = "設定已保存 ✅"
+            status.text = "設定已保存"
         }
-        settingsCard.addView(lyricsDirIn); settingsCard.addView(minSecIn)
+        settingsCard.addView(fieldView(lyricsDirIn)); settingsCard.addView(fieldView(minSecIn))
         settingsCard.addView(tradSwitch); settingsCard.addView(saveSettingsBtn)
-        pageSettings = settingsCard; settingsCard.visibility = android.view.View.GONE
-        root.addView(settingsCard)
-        val settingsTab = Button(this).apply {
-            text = "⚙️ 設定"; textSize = 18f; isAllCaps = false
-            typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(8, 0, 8, 0) }
-            setPadding(0, 40, 0, 40)
-            background = GradientDrawable().apply { setColor(pink); cornerRadius = 999f }
-            setOnClickListener {
-                listCard.visibility = android.view.View.GONE
-                editCard.visibility = android.view.View.GONE
-                settingsCard.visibility = android.view.View.VISIBLE
-            }
-        }
-        tabBar.addView(settingsTab)
-        val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        outer.addView(ScrollView(this).apply { addView(root) },
-            LinearLayout.LayoutParams(-1, 0, 1f))
-        outer.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(32, 16, 32, 32) })
-        setContentView(outer)
+        val settingsScroll = ScrollView(this).apply { addView(settingsCard) }
+        pageSettings = settingsScroll; settingsScroll.visibility = android.view.View.GONE
 
-        scanBtn.setOnClickListener { scanLocalSongs() }
+        // 底部導覽（Material NavigationBar）
+        navBar = NavigationBarView(this).apply {
+            menu.add(0, 1, 0, "歌曲").setIcon(android.R.drawable.ic_media_play)
+            menu.add(0, 2, 1, "編輯").setIcon(android.R.drawable.ic_menu_edit)
+            menu.add(0, 3, 2, "設定").setIcon(android.R.drawable.ic_menu_preferences)
+            setOnItemSelectedListener { item -> showPage(item.itemId - 1); true }
+        }
+
+        val content = android.widget.FrameLayout(this).apply {
+            addView(songsPage); addView(editScroll); addView(settingsScroll)
+        }
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(24), 0, 0)
+            addView(toolbar); addView(status)
+            addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(navBar)
+        }
+        setContentView(outer)
+        showPage(0)
+
+        // 系統返回手勢/鍵：先回歌曲頁
+        onBackPressedDispatcher.addCallback(this,
+            object : androidx.activity.OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (currentPage != 0) showPage(0)
+                    else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                }
+            })
+
         pickBtn.setOnClickListener {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 type = "audio/*"; addCategory(Intent.CATEGORY_OPENABLE)
@@ -288,7 +365,6 @@ class MainActivity : AppCompatActivity() {
         }
         saveBtn.setOnClickListener { saveTags() }
 
-        // 第一次打開就主動要讀取音樂權限，不要等按掃描才發現沒權限
         if (!hasAudioPermission() && !audioPermAsked()) requestAudioPermission()
     }
 
@@ -362,33 +438,9 @@ class MainActivity : AppCompatActivity() {
                 list
             }
             localSongs = songs
-            songList.removeAllViews()
-            if (songs.isEmpty()) { status.text = "沒掃到本機音樂 🎧"; return@launch }
-            status.text = "掃到 ${songs.size} 首，點一首載入 🎵"
-            for (song in songs) {
-                songList.addView(TextView(this@MainActivity).apply {
-                    text = "🎵 ${song.title} — ${song.artist}《${song.album}》"; textSize = 15f; setTextColor(ink)
-                    setPadding(28, 24, 28, 24)
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#FFF5F8")); cornerRadius = 28f
-                    }
-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) }
-                    setOnLongClickListener {
-                        val uri = ContentUris.withAppendedId(
-                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "audio/*")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }) }
-                        true
-                    }
-                    setOnClickListener {
-                        pageEdit?.visibility = android.view.View.VISIBLE; pageSongs?.visibility = android.view.View.GONE; pageSettings?.visibility = android.view.View.GONE
-                        val uri = ContentUris.withAppendedId(
-                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
-                        loadSong(uri, song.fileName.ifEmpty { "${song.title}.mp3" })
-                    }
-                })
-            }
+            if (songs.isEmpty()) { status.text = "沒掃到本機音樂"; songAdapter.submit(emptyList()); return@launch }
+            status.text = "掃到 ${songs.size} 首，點一首載入"
+            songAdapter.submit(songs)
         }
     }
 

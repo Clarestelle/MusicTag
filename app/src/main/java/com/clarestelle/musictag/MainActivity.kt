@@ -634,25 +634,34 @@ class MainActivity : AppCompatActivity() {
         status.text = "批次匹配歌詞中… 共 ${localSongs.size} 首 🎤"
         CoroutineScope(Dispatchers.Main).launch {
             val existing = withContext(Dispatchers.IO) { existingLyricsNames() }
-            var done = 0; var ok = 0
-            for (chunk in localSongs.chunked(8)) {
+            // 同檔名（不同資料夾的同名歌）只存一份 .lrc，先合併避免數量對不上
+            val unique = localSongs.distinctBy {
+                it.fileName.substringBeforeLast('.').ifEmpty { it.title } }
+            val merged = localSongs.size - unique.size
+            var done = 0; var added = 0; var skipped = 0; var failed = 0
+            for (chunk in unique.chunked(8)) {
                 val results = chunk.map { song ->
                     async(Dispatchers.IO) {
                         runCatching {
                             val base = song.fileName.substringBeforeLast('.')
                                 .ifEmpty { song.title }
-                            if (base in existing) return@runCatching true
+                            if (base in existing) return@runCatching 2
                             val lyrics = lyricsWithHeader(song.title, song.artist, song.album,
                                 fetchLyrics(song.title, song.artist))
-                            if (lyrics.isEmpty()) false
-                            else saveLyricsLrc(base, lyrics) != null
-                        }.getOrDefault(false)
+                            if (lyrics.isEmpty()) 0
+                            else if (saveLyricsLrc(base, lyrics) != null) 1 else 0
+                        }.getOrDefault(0)
                     }
                 }.awaitAll()
-                done += results.size; ok += results.count { it }
-                status.text = "批次匹配歌詞中… $done/${localSongs.size}（成功 $ok）🎤"
+                done += results.size
+                added += results.count { it == 1 }
+                skipped += results.count { it == 2 }
+                failed += results.count { it == 0 }
+                status.text = "批次匹配歌詞中… $done/${unique.size}（新增 $added、已有 $skipped）🎤"
             }
-            status.text = "歌詞批次完成 ✅ 成功 $ok/${localSongs.size}，在 Download/${lyricsDir()} 🎤"
+            status.text = "歌詞批次完成 ✅ 新增 $added、已有跳過 $skipped、" +
+                "沒找到 $failed" + (if (merged > 0) "、同名合併 $merged" else "") +
+                "，在 Download/${lyricsDir()} 🎤"
         }
     }
 
@@ -662,8 +671,8 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Downloads.DISPLAY_NAME),
-                "${MediaStore.Downloads.RELATIVE_PATH} = ?",
-                arrayOf("Download/${lyricsDir()}/"), null)?.use { c ->
+                "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                arrayOf("Download/${lyricsDir()}%"), null)?.use { c ->
                 while (c.moveToNext()) c.getString(0)?.let {
                     names.add(it.removeSuffix(".lrc")) }
             }

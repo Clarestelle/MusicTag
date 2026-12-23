@@ -106,9 +106,20 @@ for f in test-songs/*.mp3; do
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
     -d "file:///sdcard/Music/MusicTagTest/$(basename "$f")" >/dev/null 2>&1 || true
 done
-adb shell cmd content call --uri content://media --method scan_volume \
-  --arg external_primary >/dev/null 2>&1 || true
-sleep 5
+for f in test-songs/*.mp3; do
+  [ -e "$f" ] || continue
+  adb shell content call --uri content://media/ --method scan_file \
+    --arg "/sdcard/Music/MusicTagTest/$(basename "$f")" 2>&1 | head -n 2 || true
+done
+adb shell content call --uri content://media/ --method scan_volume \
+  --arg external_primary 2>&1 | head -n 2 || true
+for i in $(seq 1 12); do
+  Q="$(adb shell content query --uri content://media/external/audio/media \
+    --projection title:duration:is_music 2>/dev/null | tr -d '\r')"
+  echo "MediaStore 查詢[$i]: $Q" | head -c 600; echo
+  case "$Q" in *晴天*) break;; esac
+  sleep 5
+done
 
 note "安裝 APK…"
 if ! adb install -r "$APK" | tee -a "$SUMMARY" | grep -q Success; then

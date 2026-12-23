@@ -92,13 +92,17 @@ ui_contains() {
 
 # 模擬器 Pixel Launcher 偶爾 ANR 跳窗擋畫面，先點 Wait 並重開 App
 handle_anr() {
-  if ui_contains "isn't responding"; then
-    note "WARN: 系統跳 ANR 窗，點 Wait 後重開 App"
-    tap_text "Wait" || tap_text "Close app" || true
-    sleep 3
-    adb shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
-    sleep 4
-  fi
+  for _ in 1 2 3 4 5; do
+    if ui_contains "isn't responding"; then
+      note "WARN: 系統跳 ANR 窗，關掉它後重開 App"
+      tap_text "Close app" || tap_text "Wait" || true
+      sleep 3
+      adb shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
+      sleep 4
+    else
+      break
+    fi
+  done
 }
 
 # 放入測試歌曲並觸發媒體掃描
@@ -131,6 +135,7 @@ fi
 adb shell am force-stop "$PKG" || true
 adb shell pm clear "$PKG" >/dev/null 2>&1 || true
 adb logcat -c || true
+adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
 adb shell am start -n "$PKG/.MainActivity" >/dev/null
 sleep 4
 handle_anr

@@ -670,11 +670,21 @@ class MainActivity : AppCompatActivity() {
         val names = mutableSetOf<String>()
         runCatching {
             contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+                arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
+                    MediaStore.Downloads.DATA),
                 "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
                 arrayOf("Download/${lyricsDir()}%"), null)?.use { c ->
-                while (c.moveToNext()) c.getString(0)?.let {
-                    names.add(it.removeSuffix(".lrc")) }
+                while (c.moveToNext()) {
+                    val data = c.getString(2)
+                    // 資料夾被刪掉後 MediaStore 會留殭屍紀錄，檔案不在就不算已有、順手清掉
+                    if (data.isNullOrEmpty() || !File(data).exists()) {
+                        runCatching { contentResolver.delete(ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)),
+                            null, null) }
+                    } else {
+                        c.getString(1)?.let { names.add(it.removeSuffix(".lrc")) }
+                    }
+                }
             }
         }
         return names
@@ -922,8 +932,8 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.Downloads._ID),
                     "${MediaStore.Downloads.DISPLAY_NAME} = ? AND " +
-                        "${MediaStore.Downloads.RELATIVE_PATH} = ?",
-                    arrayOf(name, rel), null)?.use { c ->
+                        "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                    arrayOf(name, "Download/${lyricsDir()}%"), null)?.use { c ->
                     while (c.moveToNext()) runCatching {
                         contentResolver.delete(ContentUris.withAppendedId(
                             MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)),

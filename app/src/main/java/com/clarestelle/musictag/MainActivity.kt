@@ -189,6 +189,42 @@ class MainActivity : AppCompatActivity() {
             }
         }
         tabBar.addView(tab("🎧 歌曲", false)); tabBar.addView(tab("💖 編輯", true))
+        val settingsCard = card()
+        settingsCard.addView(heading("⚙️ 設定"))
+        val prefs = getSharedPreferences("musictag", MODE_PRIVATE)
+        val lyricsDirIn = field("歌詞資料夾名（Download 下）").apply {
+            setText(prefs.getString("lyrics_dir", "MusicTagLyrics")) }
+        val minSecIn = field("掃描忽略秒數以下").apply {
+            setText(prefs.getInt("min_sec", 30).toString()) }
+        val tradSwitch = Switch(this).apply {
+            text = "中文歌詞自動轉繁體"; textSize = 17f; setTextColor(ink)
+            isChecked = prefs.getBoolean("to_trad", true)
+            setPadding(8, 28, 8, 28) }
+        val saveSettingsBtn = pillButton("💾 保存設定", deepPink)
+        saveSettingsBtn.setOnClickListener {
+            prefs.edit()
+                .putString("lyrics_dir", lyricsDirIn.text.toString().trim().ifEmpty { "MusicTagLyrics" })
+                .putInt("min_sec", minSecIn.text.toString().toIntOrNull() ?: 30)
+                .putBoolean("to_trad", tradSwitch.isChecked).apply()
+            status.text = "設定已保存 ✅"
+        }
+        settingsCard.addView(lyricsDirIn); settingsCard.addView(minSecIn)
+        settingsCard.addView(tradSwitch); settingsCard.addView(saveSettingsBtn)
+        settingsCard.visibility = android.view.View.GONE
+        root.addView(settingsCard)
+        val settingsTab = Button(this).apply {
+            text = "⚙️ 設定"; textSize = 18f; isAllCaps = false
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(8, 0, 8, 0) }
+            setPadding(0, 40, 0, 40)
+            background = GradientDrawable().apply { setColor(pink); cornerRadius = 999f }
+            setOnClickListener {
+                listCard.visibility = android.view.View.GONE
+                editCard.visibility = android.view.View.GONE
+                settingsCard.visibility = android.view.View.VISIBLE
+            }
+        }
+        tabBar.addView(settingsTab)
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         outer.addView(ScrollView(this).apply { addView(root) },
             LinearLayout.LayoutParams(-1, 0, 1f))
@@ -273,7 +309,7 @@ class MainActivity : AppCompatActivity() {
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
                         MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM),
-                    "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > 30000", null,
+                    "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > ${getSharedPreferences("musictag", MODE_PRIVATE).getInt("min_sec", 30) * 1000}", null,
                     "${MediaStore.Audio.Media.TITLE} ASC"
                 )?.use { c ->
                     while (c.moveToNext() && list.size < 2000) {

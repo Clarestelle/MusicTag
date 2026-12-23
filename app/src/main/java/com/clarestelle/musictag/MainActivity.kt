@@ -642,7 +642,8 @@ class MainActivity : AppCompatActivity() {
                             val base = song.fileName.substringBeforeLast('.')
                                 .ifEmpty { song.title }
                             if (base in existing) return@runCatching true
-                            val lyrics = fetchLyrics(song.title, song.artist)
+                            val lyrics = lyricsWithHeader(song.title, song.artist, song.album,
+                                fetchLyrics(song.title, song.artist))
                             if (lyrics.isEmpty()) false
                             else saveLyricsLrc(base, lyrics) != null
                         }.getOrDefault(false)
@@ -759,9 +760,143 @@ class MainActivity : AppCompatActivity() {
         }
         r.lyrics = runCatching {
             lyricsFuture.get(15, TimeUnit.SECONDS) }.getOrDefault("")
+        if (r.lyrics.isNotEmpty()) r.lyrics = lyricsWithHeader(
+            r.title.ifEmpty { title }, r.artist.ifEmpty { artist }, r.album, r.lyrics)
         if (r.lyrics.isNotEmpty()) r.sources.add("LRCLIB")
         if (r.sources.isNotEmpty()) fetchCache["$title|$artist"] = r
         return r
+    }
+
+
+    data class Credits(var lyricist: String = "", var composer: String = "",
+                       var arranger: String = "", var producer: String = "")
+
+    private fun cleanName(raw: String): String =
+        toTrad(raw.replace(Regex("\\[\\[([^\\]|]+)\\|?[^\\]]*\\]\\]"), "$1")
+            .replace(Regex("<[^>]+>"), "").replace("''" + "'", "").trim()
+            .trim('[', ']', ' ', '、', ','))
+
+    /** 多源查詞曲作者：中文維基（專輯曲目表/歌曲頁）＋ MusicBrainz 作品關係，名字照原名、簡體轉繁 */
+    private fun fetchCredits(title: String, artist: String, album: String): Credits {
+        val c = Credits()
+        val wikiFuture = java.util.concurrent.CompletableFuture.supplyAsync {
+            runCatching { creditsFromWiki(title, artist, album) }.getOrNull() }
+        val mbFuture = java.util.concurrent.CompletableFuture.supplyAsync {
+            runCatching { creditsFromMusicBrainz(title, artist) }.getOrNull() }
+        listOf(wikiFuture, mbFuture).forEach { f ->
+            runCatching { f.get(12, TimeUnit.SECONDS) }.getOrNull()?.let { o ->
+                if (c.lyricist.isEmpty()) c.lyricist = o.lyricist
+                if (c.composer.isEmpty()) c.composer = o.composer
+                if (c.arranger.isEmpty()) c.arranger = o.arranger
+                if (c.producer.isEmpty()) c.producer = o.producer
+            }
+        }
+        return c
+    }
+
+    private fun wikiWikitext(page: String): String {
+        val p = URLEncoder.encode(page, "UTF-8")
+        val o = JSONObject(get(
+            "https://zh.wikipedia.org/w/api.php?action=parse&page=$p&prop=wikitext&format=json"))
+        return o.optJSONObject("parse")?.optJSONObject("wikitext")?.optString("*") ?: ""
+    }
+
+    private fun creditsFromWiki(title: String, artist: String, album: String): Credits? {
+        val c = Credits()
+        if (album.isNotEmpty()) runCatching {
+            val wt = wikiWikitext(album)
+            val titleRe = Regex("\\|\\s*title(\\d+)\\s*=\\s*(.+)")
+            for (m in titleRe.findAll(wt)) {
+                if (cleanName(m.groupValues[2]) == toTrad(title)) {
+                    val n = m.groupValues[1]
+                    fun field(name: String): String =
+                        Regex("\\|\\s*$name$n\\s*=\\s*(.+)").find(wt)
+                            ?.groupValues?.get(1)?.let { cleanName(it) } ?: ""
+                    c.lyricist = field("lyrics"); c.composer = field("music")
+                    c.arranger = field("arranger")
+                    break
+                }
+            }
+            fun allField(name: String): String =
+                Regex("\\|\\s*all_$name\\s*=\\s*(.+)").find(wt)
+                    ?.groupValues?.get(1)?.let { cleanName(it) } ?: ""
+            if (c.composer.isEmpty()) c.composer = allField("music")
+            if (c.lyricist.isEmpty()) c.lyricist = allField("lyrics")
+            if (c.arranger.isEmpty()) c.arranger = allField("arranger")
+            c.producer = allField("producer")
+        }
+        if (c.lyricist.isEmpty() && c.composer.isEmpty()) runCatching {
+            val q = URLEncoder.encode("$title $artist 歌曲", "UTF-8")
+            val arr = JSONObject(get(
+                "https://zh.wikipedia.org/w/api.php?action=query&list=search&srsearch=$q&format=json&srlimit=1"))
+                .optJSONObject("query")?.optJSONArray("search")
+            val page = arr?.optJSONObject(0)?.optString("title") ?: ""
+            if (page.isNotEmpty()) {
+                val wt = wikiWikitext(page)
+                fun field(vararg names: String): String {
+                    for (name in names) Regex("\\|\\s*$name\\s*=\\s*(.+)").find(wt)
+                        ?.groupValues?.get(1)?.let { return cleanName(it) }
+                    return ""
+                }
+                c.lyricist = field("lyrics", "作詞", "填詞")
+                c.composer = field("music", "composer", "作曲")
+                c.arranger = field("arranger", "編曲")
+                c.producer = field("producer", "製作人")
+            }
+        }
+        return if (c.lyricist.isEmpty() && c.composer.isEmpty() &&
+            c.arranger.isEmpty() && c.producer.isEmpty()) null else c
+    }
+
+    private fun creditsFromMusicBrainz(title: String, artist: String): Credits? {
+        val c = Credits()
+        val mq = URLEncoder.encode("recording:\"$title\" AND artist:\"$artist\"", "UTF-8")
+        val recs = JSONObject(get(
+            "https://musicbrainz.org/ws/2/recording/?query=$mq&fmt=json&limit=1"))
+            .optJSONArray("recordings") ?: return null
+        val recId = recs.optJSONObject(0)?.optString("id") ?: return null
+        if (recId.isEmpty()) return null
+        val rels = JSONObject(get(
+            "https://musicbrainz.org/ws/2/recording/$recId?inc=work-rels&fmt=json"))
+            .optJSONArray("relations") ?: return null
+        var workId = ""
+        for (i in 0 until rels.length()) {
+            val rel = rels.getJSONObject(i)
+            if (rel.optString("target-type") == "work")
+                workId = rel.optJSONObject("work")?.optString("id") ?: ""
+        }
+        if (workId.isEmpty()) return null
+        val wrels = JSONObject(get(
+            "https://musicbrainz.org/ws/2/work/$workId?inc=artist-rels&fmt=json"))
+            .optJSONArray("relations") ?: return null
+        for (i in 0 until wrels.length()) {
+            val rel = wrels.getJSONObject(i)
+            val name = rel.optJSONObject("artist")?.optString("name") ?: continue
+            when (rel.optString("type")) {
+                "lyricist", "writer" -> if (c.lyricist.isEmpty()) c.lyricist = name
+                "composer" -> if (c.composer.isEmpty()) c.composer = name
+                "arranger" -> if (c.arranger.isEmpty()) c.arranger = name
+            }
+        }
+        return if (c.lyricist.isEmpty() && c.composer.isEmpty() &&
+            c.arranger.isEmpty()) null else c
+    }
+
+    /** 歌詞檔頭：歌名/歌手/專輯＋詞曲作者，查不到的不寫、不亂填 */
+    private fun lyricsWithHeader(title: String, artist: String, album: String,
+                                 lyrics: String): String {
+        if (lyrics.isEmpty()) return lyrics
+        val c = runCatching { fetchCredits(title, artist, album) }
+            .getOrDefault(Credits())
+        val head = StringBuilder()
+        if (title.isNotEmpty()) head.append("[ti:$title]\n")
+        if (artist.isNotEmpty()) head.append("[ar:$artist]\n")
+        if (album.isNotEmpty()) head.append("[al:$album]\n")
+        if (c.lyricist.isNotEmpty()) head.append("[00:00.00]作詞：${c.lyricist}\n")
+        if (c.composer.isNotEmpty()) head.append("[00:00.00]作曲：${c.composer}\n")
+        if (c.arranger.isNotEmpty()) head.append("[00:00.00]編曲：${c.arranger}\n")
+        if (c.producer.isNotEmpty()) head.append("[00:00.00]製作人：${c.producer}\n")
+        return head.toString() + lyrics
     }
 
     /**

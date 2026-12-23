@@ -130,7 +130,7 @@ class MainActivity : AppCompatActivity() {
         pageSongs?.visibility = if (page == 0) android.view.View.VISIBLE else android.view.View.GONE
         pageEdit?.visibility = if (page == 1) android.view.View.VISIBLE else android.view.View.GONE
         pageSettings?.visibility = if (page == 2) android.view.View.VISIBLE else android.view.View.GONE
-        if (::navBar.isInitialized) navBar.selectedItemId = page + 1
+        if (::navBar.isInitialized && navBar.selectedItemId != page + 1) navBar.selectedItemId = page + 1
     }
 
     /** 歌曲列表：RecyclerView 標準列表，點按進編輯、長按試聽 */

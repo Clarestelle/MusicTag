@@ -60,7 +60,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var songAdapter: SongAdapter
     private lateinit var navBar: com.google.android.material.bottomnavigation.BottomNavigationView
-    private var currentPage = 0
+    private var currentPage = -1
+    private var syncingNav = false
     private lateinit var titleIn: EditText
     private lateinit var artistIn: EditText
     private lateinit var albumIn: EditText
@@ -126,11 +127,16 @@ class MainActivity : AppCompatActivity() {
         }
 
     private fun showPage(page: Int) {
+        if (syncingNav) return
         currentPage = page
         pageSongs?.visibility = if (page == 0) android.view.View.VISIBLE else android.view.View.GONE
         pageEdit?.visibility = if (page == 1) android.view.View.VISIBLE else android.view.View.GONE
         pageSettings?.visibility = if (page == 2) android.view.View.VISIBLE else android.view.View.GONE
-        if (::navBar.isInitialized && navBar.selectedItemId != page + 1) navBar.selectedItemId = page + 1
+        if (::navBar.isInitialized) {
+            syncingNav = true
+            navBar.selectedItemId = page + 1
+            syncingNav = false
+        }
     }
 
     /** 歌曲列表：RecyclerView 標準列表，點按進編輯、長按試聽 */

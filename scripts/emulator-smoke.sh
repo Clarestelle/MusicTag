@@ -171,6 +171,26 @@ if tap_text "晴天"; then
     shot 04-search; dump_ui 04-search
     adb shell input swipe 540 1800 540 700 400; sleep 2
     shot 05-search-scrolled; dump_ui 05-search-scrolled
+    print_ui_texts search
+    if ui_contains "搜尋完成"; then note "PASS: 多源搜尋有結果"; else note "FAIL: 多源搜尋沒完成/沒結果"; FAIL=1; fi
+    adb shell input swipe 540 1900 540 600 400; sleep 1
+    adb shell input swipe 540 1900 540 600 400; sleep 2
+    if tap_text "寫回原檔案"; then
+      sleep 4
+      print_ui_texts writeback-consent
+      tap_text "Allow" || true
+      sleep 5
+      shot 05b-writeback; dump_ui 05b-writeback; print_ui_texts writeback
+      if ui_contains "標籤寫回原檔案完成"; then note "PASS: 標籤寫回原檔案"; else note "FAIL: 標籤沒寫回原檔案"; FAIL=1; fi
+      note "歌詞資料夾: $(adb shell ls /sdcard/Download/MusicTagLyrics/ 2>&1 | tr -d '\r' | tr '\n' ' ')"
+      if adb shell ls /sdcard/Download/MusicTagLyrics/qingtian.lrc >/dev/null 2>&1; then
+        note "PASS: 歌詞 .lrc 與歌曲檔名同名 (qingtian.lrc)"
+      else
+        note "FAIL: 找不到 qingtian.lrc（歌詞同名/保存問題）"; FAIL=1
+      fi
+    else
+      note "FAIL: 找不到寫回原檔案按鈕"; FAIL=1
+    fi
   else
     note "FAIL: 找不到多源搜尋按鈕"; FAIL=1
   fi
@@ -193,6 +213,31 @@ if tap_text "歌曲" bottom; then
   else
     note "PASS: 回歌曲頁乾淨"
   fi
+fi
+
+# 分組檢視＋批次歌詞/標籤分開跑
+if tap_text "分組"; then
+  sleep 2
+  shot 08-group; dump_ui 08-group; print_ui_texts group
+  if ui_contains "葉惠美"; then note "PASS: 專輯分組看得到葉惠美"; else note "FAIL: 分組檢視異常"; FAIL=1; fi
+  tap_text "掃描" || true; sleep 4
+fi
+if tap_text "批次匹配歌詞"; then
+  for i in $(seq 1 24); do ui_contains "歌詞批次完成" && break; sleep 5; done
+  shot 09-batch-lyrics; dump_ui 09-batch-lyrics; print_ui_texts batch-lyrics
+  if ui_contains "歌詞批次完成"; then note "PASS: 批次匹配歌詞完成"; else note "FAIL: 批次匹配歌詞沒完成"; FAIL=1; fi
+else
+  note "FAIL: 找不到批次匹配歌詞按鈕"; FAIL=1
+fi
+if tap_text "批次匹配標籤"; then
+  sleep 4
+  print_ui_texts batch-consent
+  tap_text "Allow" || true
+  for i in $(seq 1 24); do ui_contains "批次完成" && break; sleep 5; done
+  shot 10-batch-tags; dump_ui 10-batch-tags; print_ui_texts batch-tags
+  if ui_contains "批次完成"; then note "PASS: 批次匹配標籤完成"; else note "FAIL: 批次匹配標籤沒完成"; FAIL=1; fi
+else
+  note "FAIL: 找不到批次匹配標籤按鈕"; FAIL=1
 fi
 
 adb logcat -d > "$REPORT/logcat.txt" 2>/dev/null || true

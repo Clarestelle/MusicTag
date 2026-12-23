@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var pageSongs: android.view.View? = null
     private var pageEdit: android.view.View? = null
     private var localSongs: List<Triple<Long, String, String>> = emptyList()
+    private var localAlbums: List<String> = emptyList()
 
     private var pickedFile: File? = null
     private var pickedUri: Uri? = null
@@ -255,12 +256,12 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.query(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
-                        MediaStore.Audio.Media.ARTIST),
+                        MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM),
                     "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
                     "${MediaStore.Audio.Media.TITLE} ASC"
                 )?.use { c ->
                     while (c.moveToNext() && list.size < 300) {
-                        list.add(Triple(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: ""))
+                        list.add(Triple(c.getLong(0), c.getString(1) ?: "", (c.getString(2) ?: "") + "\u0001" + (c.getString(3) ?: "")))
                     }
                 }
                 list
@@ -271,7 +272,7 @@ class MainActivity : AppCompatActivity() {
             status.text = "掃到 ${songs.size} 首，點一首載入 🎵"
             for ((id, t, a) in songs) {
                 songList.addView(TextView(this@MainActivity).apply {
-                    text = "🎵 $t — $a"; textSize = 15f; setTextColor(ink)
+                    text = "🎵 $t — ${a.substringBefore("\u0001")}《${a.substringAfter("\u0001", "")}》"; textSize = 15f; setTextColor(ink)
                     setPadding(28, 24, 28, 24)
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#FFF5F8")); cornerRadius = 28f

@@ -55,7 +55,10 @@ for n in root.iter("node"):
 cands = exact or partial
 if not cands:
     sys.exit(1)
-pick = max(cands, key=lambda p: p[1]) if mode == "bottom" else cands[0]
+onscreen = [p for p in cands if 0 <= p[1] <= 2400]
+if not onscreen:
+    sys.exit(1)
+pick = max(onscreen, key=lambda p: p[1]) if mode == "bottom" else onscreen[0]
 print(pick[0], pick[1])
 PY
 )" || return 1
@@ -169,10 +172,10 @@ if tap_text "晴天"; then
     note "搜尋中，等網路結果…"
     sleep 20
     shot 04-search; dump_ui 04-search
-    adb shell input swipe 540 1800 540 700 400; sleep 2
-    shot 05-search-scrolled; dump_ui 05-search-scrolled
     print_ui_texts search
     if ui_contains "搜尋完成"; then note "PASS: 多源搜尋有結果"; else note "FAIL: 多源搜尋沒完成/沒結果"; FAIL=1; fi
+    adb shell input swipe 540 1800 540 700 400; sleep 2
+    shot 05-search-scrolled; dump_ui 05-search-scrolled
     adb shell input swipe 540 1900 540 600 400; sleep 1
     adb shell input swipe 540 1900 540 600 400; sleep 2
     if tap_text "寫回原檔案"; then

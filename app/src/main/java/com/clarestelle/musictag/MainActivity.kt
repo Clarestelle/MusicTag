@@ -131,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         listCard.addView(scanBtn); listCard.addView(filterIn); listCard.addView(groupBtn); listCard.addView(batchBtn); listCard.addView(batchLyricsBtn); listCard.addView(songList)
         batchBtn.setOnClickListener { batchTag() }
         batchLyricsBtn.setOnClickListener { batchLyrics() }
-        var groupByAlbum = true
+        var groupByAlbum = false  // 第一次點先專輯分組，再點切歌手
         groupBtn.setOnClickListener {
             groupByAlbum = !groupByAlbum
             val groups = localSongs.groupBy { song ->
@@ -188,7 +188,11 @@ class MainActivity : AppCompatActivity() {
         }
         titleIn = field("歌名 🎵"); artistIn = field("歌手 🌷"); albumIn = field("專輯 💿")
         yearIn = field("年份"); genreIn = field("曲風"); trackIn = field("曲號")
-        lyricsIn = field("歌詞 🎤").apply { minLines = 5; gravity = Gravity.TOP }
+        lyricsIn = field("歌詞 🎤").apply {
+            minLines = 5; maxLines = 8; gravity = Gravity.TOP
+            isVerticalScrollBarEnabled = true
+            movementMethod = android.text.method.ScrollingMovementMethod()
+        }
         val pickBtn = pillButton("🎵 從檔案選一首", pink)
         val searchBtn = pillButton("🔍 多源搜尋標籤/歌詞/封面", deepPink)
         val saveBtn = pillButton("💾 寫回原檔案", purple)

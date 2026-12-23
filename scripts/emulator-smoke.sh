@@ -134,6 +134,10 @@ if ! adb install -r "$APK" | tee -a "$SUMMARY" | grep -q Success; then
 fi
 adb shell am force-stop "$PKG" || true
 adb shell pm clear "$PKG" >/dev/null 2>&1 || true
+for i in $(seq 1 30); do
+  [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+  sleep 5
+done
 adb logcat -c || true
 adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
 adb shell am start -n "$PKG/.MainActivity" >/dev/null
@@ -254,6 +258,7 @@ fi
 adb logcat -d > "$REPORT/logcat.txt" 2>/dev/null || true
 if grep -q "FATAL EXCEPTION" "$REPORT/logcat.txt"; then
   note "FAIL: logcat 有 FATAL EXCEPTION"; FAIL=1
+  grep -A 18 "FATAL EXCEPTION" "$REPORT/logcat.txt" | head -40 | while IFS= read -r l; do echo "崩潰日誌: $l"; done
 fi
 PID="$(adb shell pidof "$PKG" | tr -d '\r')"
 if [ -n "$PID" ]; then note "PASS: App 還活著 (pid $PID)"; else note "FAIL: App 已不在前景/崩潰"; FAIL=1; fi

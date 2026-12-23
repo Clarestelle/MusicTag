@@ -322,7 +322,7 @@ class MainActivity : AppCompatActivity() {
         pageSettings = settingsScroll; settingsScroll.visibility = android.view.View.GONE
 
         // 底部導覽（Material NavigationBar）
-        navBar = NavigationBarView(this).apply {
+        navBar = BottomNavigationView(this).apply {
             menu.add(0, 1, 0, "歌曲").setIcon(android.R.drawable.ic_media_play)
             menu.add(0, 2, 1, "編輯").setIcon(android.R.drawable.ic_menu_edit)
             menu.add(0, 3, 2, "設定").setIcon(android.R.drawable.ic_menu_preferences)

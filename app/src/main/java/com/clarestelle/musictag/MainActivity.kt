@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
     private var localAlbums: List<String> = emptyList()
 
     private var pickedFile: File? = null
+    private var pickedName: String = ""
     private var pickedUri: Uri? = null
     private var coverBytes: ByteArray? = null
     private var pendingWriteUri: Uri? = null  // 等系統寫入授權的歌曲
@@ -353,6 +354,7 @@ class MainActivity : AppCompatActivity() {
             status.text = "讀取失敗：${e.message}"; return
         }
         pickedFile = tmp
+        pickedName = name.substringBeforeLast('.')
         try {
             val tag = AudioFileIO.read(tmp).tag
             titleIn.setText(tag?.getFirst(FieldKey.TITLE)?.ifEmpty { null }
@@ -526,7 +528,7 @@ class MainActivity : AppCompatActivity() {
                             tmp.inputStream().use { it.copyTo(out) }
                         } ?: return@runCatching false
                         if (r.lyrics.isNotEmpty())
-                            saveLyricsLrc(r.title.ifEmpty { t }, r.lyrics)
+                            saveLyricsLrc(t.ifEmpty { r.title }, r.lyrics)
                         true
                     }.getOrDefault(false)
                 }
@@ -700,7 +702,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val lrcPath = if (lyricsIn.text.isNotEmpty())
                     withContext(Dispatchers.IO) {
-                        saveLyricsLrc(titleIn.text.toString(), lyricsIn.text.toString())
+                        saveLyricsLrc(pickedName.ifEmpty { titleIn.text.toString() }, lyricsIn.text.toString())
                     } else null
                 status.text = (when {
                     wroteBack -> "標籤寫回原檔案完成 ✅"

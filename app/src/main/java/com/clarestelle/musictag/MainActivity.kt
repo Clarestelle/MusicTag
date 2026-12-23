@@ -270,10 +270,10 @@ class MainActivity : AppCompatActivity() {
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
                         MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM),
-                    "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
+                    "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > 30000", null,
                     "${MediaStore.Audio.Media.TITLE} ASC"
                 )?.use { c ->
-                    while (c.moveToNext() && list.size < 300) {
+                    while (c.moveToNext() && list.size < 2000) {
                         list.add(Triple(c.getLong(0), c.getString(1) ?: "", (c.getString(2) ?: "") + "\u0001" + (c.getString(3) ?: "")))
                     }
                 }

@@ -87,6 +87,17 @@ ui_contains() {
   grep -q "$1" /tmp/window_dump.xml
 }
 
+# 模擬器 Pixel Launcher 偶爾 ANR 跳窗擋畫面，先點 Wait 並重開 App
+handle_anr() {
+  if ui_contains "isn't responding"; then
+    note "WARN: 系統跳 ANR 窗，點 Wait 後重開 App"
+    tap_text "Wait" || tap_text "Close app" || true
+    sleep 3
+    adb shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
+    sleep 4
+  fi
+}
+
 # 放入測試歌曲並觸發媒體掃描
 adb shell mkdir -p /sdcard/Music/MusicTagTest
 for f in test-songs/*.mp3; do
@@ -108,6 +119,7 @@ adb shell pm clear "$PKG" >/dev/null 2>&1 || true
 adb logcat -c || true
 adb shell am start -n "$PKG/.MainActivity" >/dev/null
 sleep 4
+handle_anr
 shot 01-first-launch; dump_ui 01-first-launch; print_ui_texts first-launch
 
 if ui_contains "Allow"; then
@@ -120,6 +132,7 @@ else
   adb shell am force-stop "$PKG" || true
   adb shell am start -n "$PKG/.MainActivity" >/dev/null
   sleep 4
+  handle_anr
   tap_text "掃描" || true
   sleep 5
 fi

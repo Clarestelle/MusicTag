@@ -340,6 +340,15 @@ class MainActivity : AppCompatActivity() {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { coverView.setImageBitmap(it) }
     }
 
+
+    private fun toTrad(t: String): String {
+        if (t.isEmpty()) return t
+        val map = mapOf('爱' to '愛','国' to '國','乐' to '樂','时' to '時','来' to '來','说' to '說','这' to '這','个' to '個','为' to '為','与' to '與','对' to '對','过' to '過','还' to '還','会' to '會','后' to '後','里' to '裡','么' to '麼','无' to '無','开' to '開','关' to '關','发' to '發','现' to '現','点' to '點','长' to '長','门' to '門','问' to '問','间' to '間','听' to '聽','见' to '見','风' to '風','云' to '雲','梦' to '夢','泪' to '淚','伤' to '傷','离' to '離','别' to '別','远' to '遠','边' to '邊','飞' to '飛','马' to '馬','鸟' to '鳥','鱼' to '魚','龙' to '龍','凤' to '鳳','红' to '紅','绿' to '綠','蓝' to '藍','黄' to '黃','银' to '銀','铁' to '鐵','钱' to '錢','买' to '買','卖' to '賣','书' to '書','读' to '讀','写' to '寫','话' to '話','语' to '語','谁' to '誰','谢' to '謝','让' to '讓','给' to '給','从' to '從','当' to '當','将' to '將','应' to '應','该' to '該','样' to '樣','种' to '種','条' to '條','场' to '場','处' to '處','备' to '備','复' to '復','实' to '實','际' to '際','记' to '記','忆' to '憶','怀' to '懷','恋' to '戀','愿' to '願','岁' to '歲','龄' to '齡','颜' to '顏','顾' to '顧','头' to '頭','脸' to '臉','颈' to '頸','肩' to '肩','怀' to '懷','胸' to '胸','腰' to '腰','脚' to '腳','灵' to '靈','魂' to '魂','气' to '氣','声' to '聲','响' to '響','静' to '靜','动' to '動','轻' to '輕','重' to '重','难' to '難','易' to '易','简' to '簡','单' to '單','双' to '雙','对' to '對','错' to '錯','真' to '真','假' to '假','美' to '美','丽' to '麗','帅' to '帥','强' to '強','弱' to '弱','热' to '熱','冷' to '冷','凉' to '涼','暖' to '暖','阴' to '陰','阳' to '陽','雪' to '雪','雨' to '雨','雾' to '霧','霜' to '霜','冰' to '冰','火' to '火','灯' to '燈','光' to '光','影' to '影','镜' to '鏡','窗' to '窗','墙' to '牆','桥' to '橋','路' to '路','车' to '車','船' to '船','飞机' to '飛機')
+        var out = t
+        for ((k, v) in map) out = out.replace(k, v)
+        return out
+    }
+
     private fun get(url: String): String =
         client.newCall(Request.Builder().url(url)
             .header("User-Agent", "MusicTag/1.0 (personal)").build())
@@ -377,7 +386,7 @@ class MainActivity : AppCompatActivity() {
                 runCatching {
                     val q = URLEncoder.encode("$title $artist", "UTF-8")
                     val arr = JSONObject(get(
-                        "https://itunes.apple.com/search?term=$q&media=music&limit=5"))
+                        "https://itunes.apple.com/search?term=$q&media=music&limit=5&country=TW&lang=zh_tw"))
                         .getJSONArray("results")
                     (0 until arr.length()).map { arr.getJSONObject(it) }
                 }.getOrDefault(emptyList())
@@ -489,7 +498,7 @@ class MainActivity : AppCompatActivity() {
         val r = Result()
         val q = URLEncoder.encode("$title $artist", "UTF-8")
         runCatching {
-            val arr = JSONObject(get("https://itunes.apple.com/search?term=$q&media=music&limit=1"))
+            val arr = JSONObject(get("https://itunes.apple.com/search?term=$q&media=music&limit=1&country=TW&lang=zh_tw"))
                 .getJSONArray("results")
             if (arr.length() > 0) {
                 val o = arr.getJSONObject(0)
@@ -549,7 +558,7 @@ class MainActivity : AppCompatActivity() {
             val a = URLEncoder.encode(r.artist.ifEmpty { artist }, "UTF-8")
             val t = URLEncoder.encode(r.title.ifEmpty { title }, "UTF-8")
             val o = JSONObject(get("https://api.lyrics.ovh/v1/$a/$t"))
-            r.lyrics = o.optString("lyrics")
+            r.lyrics = toTrad(o.optString("lyrics"))
             if (r.lyrics.isNotEmpty()) r.sources.add("lyrics.ovh")
         }
         return r

@@ -711,10 +711,13 @@ class MainActivity : AppCompatActivity() {
         return sb.toString()
     }
 
-    private fun get(url: String): String =
-        client.newCall(Request.Builder().url(url)
-            .header("User-Agent", "MusicTag/1.0 (personal)").build())
-            .execute().use { it.body?.string() ?: "" }
+    private fun get(url: String): String {
+        val b = Request.Builder().url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) MusicTag/1.0")
+        if (url.contains("music.163.com")) b.header("Referer", "https://music.163.com")
+        if (url.contains("kuwo.cn")) b.header("Referer", "https://www.kuwo.cn")
+        return client.newCall(b.build()).execute().use { it.body?.string() ?: "" }
+    }
 
     private fun searchAll() {
         val title = titleIn.text.toString().trim()

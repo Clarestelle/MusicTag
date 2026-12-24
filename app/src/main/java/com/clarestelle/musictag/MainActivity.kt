@@ -698,7 +698,7 @@ class MainActivity : AppCompatActivity() {
         status.text = "多源搜尋中… "
         CoroutineScope(Dispatchers.Main).launch {
             try {
-                val r = withContext(Dispatchers.IO) { fetchSources(title, artist) }
+                val r = withContext(Dispatchers.IO) { fetchSources(title, artist, force = true) }
                 if (r.title.isNotEmpty()) titleIn.setText(r.title)
                 if (r.artist.isNotEmpty()) artistIn.setText(r.artist)
                 if (r.album.isNotEmpty()) albumIn.setText(r.album)
@@ -965,17 +965,32 @@ private fun acceptMatch(title: String, artist: String,
 candTitle: String, candArtist: String): Boolean =
 matchScore(title, artist, candTitle, candArtist) >= if (prefOn("strict_match")) 0.45 else 0.2
 
- private fun fetchSources(title: String, artist: String): Result {
+ private fun fetchSources(title: String, artist: String, force: Boolean = false): Result {
+        if (force) fetchCache.remove("$title|$artist")
         fetchCache["$title|$artist"]?.let { return it }
         val r = Result()
         val lyricsFuture = java.util.concurrent.CompletableFuture.supplyAsync {
             fetchLyrics(title, artist) }
         val q = URLEncoder.encode("$title $artist", "UTF-8")
         if (prefOn("src_itunes")) runCatching {
-            val arr = JSONObject(get("https://itunes.apple.com/search?term=$q&media=music&limit=10&country=TW&lang=zh_tw"))
-                .getJSONArray("results")
-            if (arr.length() > 0) {
-                val o = arr.getJSONObject(0)
+            // 台灣源保繁中＋IP 所在國＋美國全球源，三邊候選一起評分
+            val countries = linkedSetOf("TW", ipCountry(), "US")
+            var best: JSONObject? = null; var bestScore = 0.45; var bestCountry = ""
+            for (cc in countries) {
+                val arr = runCatching {
+                    JSONObject(get("https://itunes.apple.com/search?term=$q&media=music" +
+                        "&limit=10&country=$cc" + if (cc == "TW") "&lang=zh_tw" else ""))
+                        .getJSONArray("results")
+                }.getOrNull() ?: continue
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val sc = matchScore(title, artist, o.optString("trackName"),
+                        o.optString("artistName")) + if (cc == "TW") 0.03 else 0.0
+                    if (sc >= bestScore) { bestScore = sc; best = o; bestCountry = cc }
+                }
+            }
+            if (best != null) {
+                val o = best
                 r.title = o.optString("trackName"); r.artist = o.optString("artistName")
                 r.album = o.optString("collectionName")
                 r.year = o.optString("releaseDate").take(4)
@@ -985,7 +1000,7 @@ matchScore(title, artist, candTitle, candArtist) >= if (prefOn("strict_match")) 
                 val art = o.optString("artworkUrl100").replace("100x100", "600x600")
                 if (art.isNotEmpty()) r.cover = client.newCall(Request.Builder().url(art).build())
                     .execute().use { it.body?.bytes() }
-                r.sources.add("iTunes")
+                r.sources.add("iTunes $bestCountry")
             }
         }
         if ((r.album.isEmpty() || r.cover == null) && prefOn("src_deezer")) runCatching {

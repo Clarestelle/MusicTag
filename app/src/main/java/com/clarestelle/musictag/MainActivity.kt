@@ -274,7 +274,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        DynamicColors.applyToActivityIfAvailable(this)
+        if (getSharedPreferences("musictag", MODE_PRIVATE)
+                .getBoolean("dynamic_color", true))
+            DynamicColors.applyToActivityIfAvailable(this)
+        applyThemeMode()
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -389,24 +392,63 @@ class MainActivity : AppCompatActivity() {
         // 設定頁
         val settingsCard = card()
         val prefs = getSharedPreferences("musictag", MODE_PRIVATE)
+        fun section(t: String) = TextView(this).apply {
+            text = t; textSize = 14f; alpha = 0.6f
+            setPadding(0, dp(16), 0, dp(4))
+        }
+        val switches = mutableMapOf<String, MaterialSwitch>()
+        fun opt(key: String, label: String, def: Boolean = true): MaterialSwitch =
+            MaterialSwitch(this).apply {
+                text = label; textSize = 16f
+                isChecked = prefs.getBoolean(key, def)
+                setPadding(0, dp(10), 0, dp(10))
+                switches[key] = this
+            }
         val lyricsDirIn = field("歌詞資料夾").apply {
             setText(prefs.getString("lyrics_dir", "MusicTagLyrics")) }
         val minSecIn = field("忽略秒數").apply {
             setText(prefs.getInt("min_sec", 30).toString()) }
-        val tradSwitch = MaterialSwitch(this).apply {
-            text = "歌詞轉繁體"; textSize = 16f
-            isChecked = prefs.getBoolean("to_trad", true)
-            setPadding(0, dp(12), 0, dp(12)) }
+        val parallelIn = field("批次並發數").apply {
+            setText(prefs.getInt("parallel", 6).toString()) }
+        val sortIn = field("排序：歌名/歌手/專輯").apply {
+            setText(prefs.getString("sort_by", "歌名")) }
+        val themeIn = field("外觀：跟系統/淺色/深色").apply {
+            setText(prefs.getString("theme_mode", "跟系統")) }
         val saveSettingsBtn = pillButton("保存", deepPink)
         saveSettingsBtn.setOnClickListener {
-            prefs.edit()
+            val e = prefs.edit()
                 .putString("lyrics_dir", lyricsDirIn.text.toString().trim().ifEmpty { "MusicTagLyrics" })
                 .putInt("min_sec", minSecIn.text.toString().toIntOrNull() ?: 30)
-                .putBoolean("to_trad", tradSwitch.isChecked).apply()
+                .putInt("parallel", (parallelIn.text.toString().toIntOrNull() ?: 6).coerceIn(1, 16))
+                .putString("sort_by", sortIn.text.toString().trim().ifEmpty { "歌名" })
+                .putString("theme_mode", themeIn.text.toString().trim().ifEmpty { "跟系統" })
+            switches.forEach { (k, v) -> e.putBoolean(k, v.isChecked) }
+            e.apply()
+            applyThemeMode()
             status.text = "已保存"
         }
-        settingsCard.addView(fieldView(lyricsDirIn)); settingsCard.addView(fieldView(minSecIn))
-        settingsCard.addView(tradSwitch); settingsCard.addView(saveSettingsBtn)
+        settingsCard.addView(section("歌詞"))
+        settingsCard.addView(fieldView(lyricsDirIn))
+        settingsCard.addView(opt("to_trad", "歌詞轉繁體"))
+        settingsCard.addView(opt("lyrics_header", "歌詞加詞曲檔頭"))
+        settingsCard.addView(opt("lyrics_ovh", "歌詞備援源 lyrics.ovh"))
+        settingsCard.addView(section("標籤源"))
+        settingsCard.addView(opt("src_itunes", "iTunes（台灣）"))
+        settingsCard.addView(opt("src_deezer", "Deezer"))
+        settingsCard.addView(opt("src_spotify", "Spotify"))
+        settingsCard.addView(opt("src_youtube", "YouTube Music"))
+        settingsCard.addView(opt("src_musicbrainz", "MusicBrainz"))
+        settingsCard.addView(opt("strict_match", "嚴格匹配（防亂配）"))
+        settingsCard.addView(section("掃描與批次"))
+        settingsCard.addView(fieldView(minSecIn))
+        settingsCard.addView(fieldView(sortIn))
+        settingsCard.addView(fieldView(parallelIn))
+        settingsCard.addView(opt("auto_scan", "開啟自動掃描"))
+        settingsCard.addView(opt("skip_complete", "批次跳過已完整歌曲"))
+        settingsCard.addView(section("外觀"))
+        settingsCard.addView(fieldView(themeIn))
+        settingsCard.addView(opt("dynamic_color", "動態配色"))
+        settingsCard.addView(saveSettingsBtn)
         val settingsScroll = ScrollView(this).apply { addView(settingsCard) }
         pageSettings = settingsScroll; settingsScroll.visibility = android.view.View.GONE
 
@@ -461,6 +503,19 @@ class MainActivity : AppCompatActivity() {
 
         if (!hasAudioPermission() && !audioPermAsked()) requestAudioPermission()
     }
+
+    private fun applyThemeMode() {
+        val mode = getSharedPreferences("musictag", MODE_PRIVATE)
+            .getString("theme_mode", "跟系統")
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(when (mode) {
+            "深色" -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+            "淺色" -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+            else -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        })
+    }
+
+    private fun prefOn(key: String): Boolean =
+        getSharedPreferences("musictag", MODE_PRIVATE).getBoolean(key, true)
 
     private fun audioPermission(): String =
         if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
@@ -522,7 +577,10 @@ class MainActivity : AppCompatActivity() {
                         MediaStore.Audio.Media.DISPLAY_NAME,
                         MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION),
                     "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > ${getSharedPreferences("musictag", MODE_PRIVATE).getInt("min_sec", 30) * 1000}", null,
-                    "${MediaStore.Audio.Media.TITLE} ASC"
+                    when (getSharedPreferences("musictag", MODE_PRIVATE).getString("sort_by", "歌名")) {
+                        "歌手" -> "${MediaStore.Audio.Media.ARTIST} ASC"
+                        "專輯" -> "${MediaStore.Audio.Media.ALBUM} ASC"
+                        else -> "${MediaStore.Audio.Media.TITLE} ASC" }
                 )?.use { c ->
                     while (c.moveToNext()) {  // 不設上限，掃全部
                         list.add(Song(c.getLong(0), c.getString(1) ?: "",
@@ -906,7 +964,7 @@ return score
 
 private fun acceptMatch(title: String, artist: String,
 candTitle: String, candArtist: String): Boolean =
-matchScore(title, artist, candTitle, candArtist) >= 0.45
+matchScore(title, artist, candTitle, candArtist) >= if (prefOn("strict_match")) 0.45 else 0.2
 
  private fun fetchSources(title: String, artist: String): Result {
         fetchCache["$title|$artist"]?.let { return it }
@@ -914,7 +972,7 @@ matchScore(title, artist, candTitle, candArtist) >= 0.45
         val lyricsFuture = java.util.concurrent.CompletableFuture.supplyAsync {
             fetchLyrics(title, artist) }
         val q = URLEncoder.encode("$title $artist", "UTF-8")
-        runCatching {
+        if (prefOn("src_itunes")) runCatching {
             val arr = JSONObject(get("https://itunes.apple.com/search?term=$q&media=music&limit=10&country=TW&lang=zh_tw"))
                 .getJSONArray("results")
             if (arr.length() > 0) {
@@ -931,7 +989,7 @@ matchScore(title, artist, candTitle, candArtist) >= 0.45
                 r.sources.add("iTunes")
             }
         }
-        if (r.album.isEmpty() || r.cover == null) runCatching {
+        if ((r.album.isEmpty() || r.cover == null) && prefOn("src_deezer")) runCatching {
             val arr = JSONObject(get("https://api.deezer.com/search?q=$q&limit=10")).getJSONArray("data")
             if (arr.length() > 0) {
                 val o = arr.getJSONObject(0)
@@ -946,7 +1004,7 @@ matchScore(title, artist, candTitle, candArtist) >= 0.45
                 r.sources.add("Deezer")
             }
         }
-        if (r.album.isEmpty()) runCatching {
+        if (r.album.isEmpty() && prefOn("src_musicbrainz")) runCatching {
             val mq = URLEncoder.encode("recording:\"$title\" AND artist:\"$artist\"", "UTF-8")
             val arr = JSONObject(get(
                 "https://musicbrainz.org/ws/2/recording/?query=$mq&fmt=json&limit=1"))
@@ -963,7 +1021,7 @@ matchScore(title, artist, candTitle, candArtist) >= 0.45
         }
         r.lyrics = runCatching {
             lyricsFuture.get(15, TimeUnit.SECONDS) }.getOrDefault("")
-        if (r.lyrics.isNotEmpty()) r.lyrics = lyricsWithHeader(
+        if (r.lyrics.isNotEmpty() && prefOn("lyrics_header")) r.lyrics = lyricsWithHeader(
             r.title.ifEmpty { title }, r.artist.ifEmpty { artist }, r.album, r.lyrics)
         if (r.lyrics.isNotEmpty()) r.sources.add("LRCLIB")
         if (r.sources.isNotEmpty()) fetchCache["$title|$artist"] = r

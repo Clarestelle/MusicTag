@@ -1666,7 +1666,15 @@ private fun fetchSources(rawTitle: String, rawArtist: String, force: Boolean = f
                 }
                 val lrcPath = if (lyricsIn.text.isNotEmpty())
                     withContext(Dispatchers.IO) {
-                        saveLyricsLrc(pickedName.ifEmpty { titleIn.text.toString() }, lyricsIn.text.toString())
+                        val songPath = pickedUri?.let { u ->
+                            runCatching {
+                                contentResolver.query(u, arrayOf(MediaStore.Audio.Media.DATA),
+                                    null, null, null)?.use { c ->
+                                    if (c.moveToFirst()) c.getString(0) else null }
+                            }.getOrNull()
+                        } ?: ""
+                        saveLyricsLrc(pickedName.ifEmpty { titleIn.text.toString() },
+                            lyricsIn.text.toString(), songPath)
                     } else null
                 status.text = (when {
                     wroteBack -> "標籤寫回原檔案完成 "

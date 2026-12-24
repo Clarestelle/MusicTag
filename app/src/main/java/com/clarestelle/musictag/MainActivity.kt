@@ -280,17 +280,17 @@ class MainActivity : AppCompatActivity() {
 
         val toolbar = MaterialToolbar(this).apply {
             title = "音樂標籤"
-            subtitle = "多源補標籤・歌詞・封面"
+            
         }
         status = TextView(this).apply {
-            text = "選一首歌開始"
+            text = ""
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
 
         // 歌曲頁：搜尋＋動作 chips＋下拉掃描＋RecyclerView
         val songsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val filterIn = field("搜尋歌曲/歌手/專輯")
+        val filterIn = field("搜尋")
         songsPage.addView(fieldView(filterIn).apply {
             (layoutParams as LinearLayout.LayoutParams).setMargins(dp(16), dp(8), dp(16), 0)
         })
@@ -305,8 +305,8 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { action() }
             })
         }
-        actionChip("掃描本機音樂") { scanLocalSongs() }
-        actionChip("依專輯/歌手分組") {
+        actionChip("掃描") { scanLocalSongs() }
+        actionChip("分組") {
             groupByAlbum = !groupByAlbum
             val groups = localSongs.groupBy { song ->
                 if (groupByAlbum) song.album.ifEmpty { "未知專輯" }
@@ -316,10 +316,10 @@ class MainActivity : AppCompatActivity() {
                 items.add("$g（${songs.size} 首）"); items.addAll(songs)
             }
             songAdapter.submit(items)
-            status.text = if (groupByAlbum) "依專輯分組" else "依歌手分組"
+            status.text = if (groupByAlbum) "專輯分組" else "歌手分組"
         }
-        actionChip("批次匹配標籤") { batchTag() }
-        actionChip("批次匹配歌詞") { batchLyrics() }
+        actionChip("批次標籤") { batchTag() }
+        actionChip("批次歌詞") { batchLyrics() }
         songsPage.addView(chips)
         songAdapter = SongAdapter()
         val recycler = RecyclerView(this).apply {
@@ -367,9 +367,9 @@ class MainActivity : AppCompatActivity() {
             isVerticalScrollBarEnabled = true
             movementMethod = android.text.method.ScrollingMovementMethod()
         }
-        val pickBtn = pillButton("從檔案選一首", pink)
-        val searchBtn = pillButton("多源搜尋標籤/歌詞/封面", deepPink)
-        val saveBtn = pillButton("寫回原檔案", purple)
+        val pickBtn = pillButton("選檔案", pink)
+        val searchBtn = pillButton("多源搜尋", deepPink)
+        val saveBtn = pillButton("寫回", purple)
         editCard.addView(coverCard)
         listOf(titleIn, artistIn, albumIn).forEach { editCard.addView(fieldView(it)) }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -389,21 +389,21 @@ class MainActivity : AppCompatActivity() {
         // 設定頁
         val settingsCard = card()
         val prefs = getSharedPreferences("musictag", MODE_PRIVATE)
-        val lyricsDirIn = field("歌詞資料夾名（Download 下）").apply {
+        val lyricsDirIn = field("歌詞資料夾").apply {
             setText(prefs.getString("lyrics_dir", "MusicTagLyrics")) }
-        val minSecIn = field("掃描忽略秒數以下").apply {
+        val minSecIn = field("忽略秒數").apply {
             setText(prefs.getInt("min_sec", 30).toString()) }
         val tradSwitch = MaterialSwitch(this).apply {
-            text = "中文歌詞自動轉繁體"; textSize = 16f
+            text = "歌詞轉繁體"; textSize = 16f
             isChecked = prefs.getBoolean("to_trad", true)
             setPadding(0, dp(12), 0, dp(12)) }
-        val saveSettingsBtn = pillButton("保存設定", deepPink)
+        val saveSettingsBtn = pillButton("保存", deepPink)
         saveSettingsBtn.setOnClickListener {
             prefs.edit()
                 .putString("lyrics_dir", lyricsDirIn.text.toString().trim().ifEmpty { "MusicTagLyrics" })
                 .putInt("min_sec", minSecIn.text.toString().toIntOrNull() ?: 30)
                 .putBoolean("to_trad", tradSwitch.isChecked).apply()
-            status.text = "設定已保存"
+            status.text = "已保存"
         }
         settingsCard.addView(fieldView(lyricsDirIn)); settingsCard.addView(fieldView(minSecIn))
         settingsCard.addView(tradSwitch); settingsCard.addView(saveSettingsBtn)
@@ -476,13 +476,13 @@ class MainActivity : AppCompatActivity() {
     private fun requestAudioPermission() {
         getSharedPreferences("musictag", MODE_PRIVATE).edit()
             .putBoolean("audio_perm_asked", true).apply()
-        status.text = "先允許讀取音樂權限 🎧 允許後會自動掃描"
+        status.text = "先允許讀取音樂權限 允許後會自動掃描"
         ActivityCompat.requestPermissions(this, arrayOf(audioPermission()), 2)
     }
 
     /** 已被永久拒絕（系統不再跳窗）時，帶使用者去 App 設定頁手動開 */
     private fun openAppSettings() {
-        status.text = "權限被關閉了 😢 在設定頁開啟「音樂和音訊」後回來再掃描"
+        status.text = "權限被關閉了 在設定頁開啟「音樂和音訊」後回來再掃描"
         runCatching {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:$packageName")))
@@ -497,9 +497,9 @@ class MainActivity : AppCompatActivity() {
             scanLocalSongs()  // 授權後自動掃，不用再按一次
         } else if (!ActivityCompat.shouldShowRequestPermissionRationale(
                 this, audioPermission())) {
-            status.text = "沒有音樂權限掃不到歌 😢 再按一次掃描，我帶你去設定頁開啟"
+            status.text = "沒有音樂權限掃不到歌 再按一次掃描，我帶你去設定頁開啟"
         } else {
-            status.text = "沒有音樂權限掃不到歌 😢 按掃描可以再授權一次"
+            status.text = "沒有音樂權限掃不到歌 按掃描可以再授權一次"
         }
     }
 
@@ -533,8 +533,8 @@ class MainActivity : AppCompatActivity() {
                 list
             }
             localSongs = songs
-            if (songs.isEmpty()) { status.text = "沒掃到本機音樂"; songAdapter.submit(emptyList()); return@launch }
-            status.text = "掃到 ${songs.size} 首，點一首載入"
+            if (songs.isEmpty()) { status.text = "沒掃到歌曲"; songAdapter.submit(emptyList()); return@launch }
+            status.text = "${songs.size} 首"
             songAdapter.submit(songs)
         }
     }
@@ -544,20 +544,20 @@ class MainActivity : AppCompatActivity() {
         if (requestCode == 4) {  // 系統寫入授權（單首寫回）
             val uri = pendingWriteUri; pendingWriteUri = null
             if (resultCode == Activity.RESULT_OK && uri != null) retryWriteBack(uri)
-            else status.text = "沒有寫入授權，原檔未改動 😢 標籤只留在快取副本"
+            else status.text = "沒有寫入授權，原檔未改動 標籤只留在快取副本"
             return
         }
         if (requestCode == 5) {  // 系統寫入授權（批次）
             val go = pendingBatchAfterConsent; pendingBatchAfterConsent = false
             if (resultCode == Activity.RESULT_OK && go) runBatchTag()
-            else status.text = "沒有寫入授權，批次未執行 😢"
+            else status.text = "沒有寫入授權，批次未執行 "
             return
         }
         if (requestCode == 3 && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
             runCatching {
                 contentResolver.openInputStream(uri)?.use { showCover(it.readBytes()) }
-                status.text = "封面已換 💖 按寫回生效"
+                status.text = "封面已換 按寫回生效"
             }
             return
         }
@@ -577,7 +577,7 @@ class MainActivity : AppCompatActivity() {
         try {
             contentResolver.openInputStream(uri)?.use { input ->
                 tmp.outputStream().use { input.copyTo(it) }
-            } ?: run { status.text = "讀不到這個檔案 😢"; return }
+            } ?: run { status.text = "讀不到這個檔案 "; return }
         } catch (e: Exception) {
             status.text = "讀取失敗：${e.message}"; return
         }
@@ -637,8 +637,8 @@ class MainActivity : AppCompatActivity() {
     private fun searchAll() {
         val title = titleIn.text.toString().trim()
         val artist = artistIn.text.toString().trim()
-        if (title.isEmpty()) { status.text = "先填歌名 🎵"; return }
-        status.text = "多源搜尋中… 🔍"
+        if (title.isEmpty()) { status.text = "先填歌名 "; return }
+        status.text = "多源搜尋中… "
         CoroutineScope(Dispatchers.Main).launch {
             try {
                 val r = withContext(Dispatchers.IO) { fetchSources(title, artist) }
@@ -651,8 +651,8 @@ class MainActivity : AppCompatActivity() {
                 if (r.lyrics.isNotEmpty()) lyricsIn.setText(r.lyrics)
                 r.cover?.let { showCover(it) }
                 showCandidates(title, artist)
-                status.text = if (r.sources.isEmpty()) "沒搜到結果 😢 換個歌名試試"
-                    else "搜尋完成 ✅ 來源：${r.sources.joinToString("、")}（下方可換候選）"
+                status.text = if (r.sources.isEmpty()) "沒搜到結果 換個歌名試試"
+                    else "搜尋完成 來源：${r.sources.joinToString("、")}（下方可換候選）"
             } catch (e: Exception) {
                 status.text = "搜尋失敗：${e.message}"
             }
@@ -674,7 +674,7 @@ class MainActivity : AppCompatActivity() {
             candidateList.removeAllViews()
             for (o in items) {
                 candidateList.addView(TextView(this@MainActivity).apply {
-                    text = "🎵 ${o.optString("trackName")} — ${o.optString("artistName")}《${o.optString("collectionName")}》"
+                    text = "${o.optString("trackName")} — ${o.optString("artistName")}《${o.optString("collectionName")}》"
                     textSize = 14f; setTextColor(ink); setPadding(28, 22, 28, 22)
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#FFF5F8")); cornerRadius = 28f
@@ -705,12 +705,12 @@ class MainActivity : AppCompatActivity() {
 
     /** 批次補標籤：先一次要齊全部歌曲的寫入授權（Android 11+ 規定），再逐首搜尋寫回 */
     private fun batchTag() {
-        if (localSongs.isEmpty()) { status.text = "先掃描本機音樂 🎧"; return }
+        if (localSongs.isEmpty()) { status.text = "先掃描本機音樂 "; return }
         if (Build.VERSION.SDK_INT >= 30) {
             val uris = localSongs.map { song -> ContentUris.withAppendedId(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id) }
             pendingBatchAfterConsent = true
-            status.text = "先允許寫入這些歌曲，批次才改得了標籤 🎧"
+            status.text = "先允許寫入這些歌曲，批次才改得了標籤 "
             runCatching {
                 startIntentSenderForResult(
                     MediaStore.createWriteRequest(contentResolver, uris).intentSender,
@@ -722,7 +722,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runBatchTag() {
-        status.text = "批次補標籤中… 共 ${localSongs.size} 首 ✨"
+        status.text = "批次補標籤中… 共 ${localSongs.size} 首 "
         CoroutineScope(Dispatchers.Main).launch {
             var done = 0; var ok = 0
             for (chunk in localSongs.chunked(6)) {
@@ -769,16 +769,16 @@ class MainActivity : AppCompatActivity() {
                     }
                 }.awaitAll()
                 done += results.size; ok += results.count { it }
-                status.text = "批次補標籤中… $done/${localSongs.size}（成功 $ok）✨"
+                status.text = "批次補標籤中… $done/${localSongs.size}（成功 $ok）"
             }
-            status.text = "批次完成 ✅ 成功 $ok/${localSongs.size}，歌詞在 Download/${lyricsDir()} 🎤"
+            status.text = "批次完成 成功 $ok/${localSongs.size}，歌詞在 Download/${lyricsDir()} "
         }
     }
 
     /** 批次匹配歌詞：只存同名 .lrc，不改標籤 */
     private fun batchLyrics() {
-        if (localSongs.isEmpty()) { status.text = "先掃描本機音樂 🎧"; return }
-        status.text = "批次匹配歌詞中… 共 ${localSongs.size} 首 🎤"
+        if (localSongs.isEmpty()) { status.text = "先掃描本機音樂 "; return }
+        status.text = "批次匹配歌詞中… 共 ${localSongs.size} 首 "
         CoroutineScope(Dispatchers.Main).launch {
             val existing = withContext(Dispatchers.IO) { existingLyricsNames() }
             // 同檔名（不同資料夾的同名歌）只存一份 .lrc，先合併避免數量對不上
@@ -804,11 +804,11 @@ class MainActivity : AppCompatActivity() {
                 added += results.count { it == 1 }
                 skipped += results.count { it == 2 }
                 failed += results.count { it == 0 }
-                status.text = "批次匹配歌詞中… $done/${unique.size}（新增 $added、已有 $skipped）🎤"
+                status.text = "批次匹配歌詞中… $done/${unique.size}（新增 $added、已有 $skipped）"
             }
-            status.text = "歌詞批次完成 ✅ 新增 $added、已有跳過 $skipped、" +
+            status.text = "歌詞批次完成 新增 $added、已有跳過 $skipped、" +
                 "沒找到 $failed" + (if (merged > 0) "、同名合併 $merged" else "") +
-                "，在 Download/${lyricsDir()} 🎤"
+                "，在 Download/${lyricsDir()} "
         }
     }
 
@@ -1110,9 +1110,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveTags() {
-        val f = pickedFile ?: run { status.text = "先選一首歌 🎵"; return }
+        val f = pickedFile ?: run { status.text = "先選一首歌 "; return }
         val uri = pickedUri
-        status.text = "寫入中… 💾"
+        status.text = "寫入中… "
         CoroutineScope(Dispatchers.Main).launch {
             try {
                 val wroteBack = withContext(Dispatchers.IO) {
@@ -1157,10 +1157,10 @@ class MainActivity : AppCompatActivity() {
                         saveLyricsLrc(pickedName.ifEmpty { titleIn.text.toString() }, lyricsIn.text.toString())
                     } else null
                 status.text = (when {
-                    wroteBack -> "標籤寫回原檔案完成 ✅"
-                    pendingWriteUri != null -> "等你按系統窗的「允許」，才寫得回原檔案 🎧"
-                    else -> "標籤只寫入快取副本，原檔未改動（來源唯讀）😢"
-                }) + (if (lrcPath != null) "\n歌詞已存本地 .lrc：$lrcPath 🎤" else "")
+                    wroteBack -> "標籤寫回原檔案完成 "
+                    pendingWriteUri != null -> "等你按系統窗的「允許」，才寫得回原檔案 "
+                    else -> "標籤只寫入快取副本，原檔未改動（來源唯讀）"
+                }) + (if (lrcPath != null) "\n歌詞已存本地 .lrc：$lrcPath " else "")
             } catch (e: Exception) {
                 status.text = "寫入失敗：${e.message}"
             }
@@ -1170,7 +1170,7 @@ class MainActivity : AppCompatActivity() {
     /** 系統寫入授權通過後，把已改好的快取副本寫回原檔案 */
     private fun retryWriteBack(uri: Uri) {
         val f = pickedFile ?: return
-        status.text = "寫回原檔案中… 💾"
+        status.text = "寫回原檔案中… "
         CoroutineScope(Dispatchers.Main).launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1180,8 +1180,8 @@ class MainActivity : AppCompatActivity() {
                     true
                 }.getOrDefault(false)
             }
-            status.text = if (ok) "標籤寫回原檔案完成 ✅💕"
-                else "寫回還是失敗 😢 原檔未改動，標籤只留在快取副本"
+            status.text = if (ok) "標籤寫回原檔案完成 💕"
+                else "寫回還是失敗 原檔未改動，標籤只留在快取副本"
         }
     }
 }

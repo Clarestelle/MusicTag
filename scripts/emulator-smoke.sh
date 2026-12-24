@@ -237,14 +237,14 @@ if tap_text "分組"; then
   if ui_contains "葉惠美"; then note "PASS: 專輯分組看得到葉惠美"; else note "FAIL: 分組檢視異常"; FAIL=1; fi
   tap_text "掃描" || true; sleep 4
 fi
-if tap_text "批次匹配歌詞"; then
+if tap_text "批次歌詞"; then
   for i in $(seq 1 24); do ui_contains "歌詞批次完成" && break; sleep 5; done
   shot 09-batch-lyrics; dump_ui 09-batch-lyrics; print_ui_texts batch-lyrics
   if ui_contains "歌詞批次完成"; then note "PASS: 批次匹配歌詞完成"; else note "FAIL: 批次匹配歌詞沒完成"; FAIL=1; fi
 else
   note "FAIL: 找不到批次匹配歌詞按鈕"; FAIL=1
 fi
-if tap_text "批次匹配標籤"; then
+if tap_text "批次標籤"; then
   sleep 4
   print_ui_texts batch-consent
   tap_text "Allow" || true

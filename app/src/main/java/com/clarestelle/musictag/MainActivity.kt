@@ -1294,10 +1294,10 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
         if (title.isNotEmpty()) head.append("[ti:$title]\n")
         if (artist.isNotEmpty()) head.append("[ar:$artist]\n")
         if (album.isNotEmpty()) head.append("[al:$album]\n")
-        if (c.lyricist.isNotEmpty()) head.append("[00:00.00]作詞：${c.lyricist}\n")
-        if (c.composer.isNotEmpty()) head.append("[00:00.00]作曲：${c.composer}\n")
-        if (c.arranger.isNotEmpty()) head.append("[00:00.00]編曲：${c.arranger}\n")
-        if (c.producer.isNotEmpty()) head.append("[00:00.00]製作人：${c.producer}\n")
+        if (c.lyricist.isNotEmpty()) head.append("[00:00.01]作詞：${c.lyricist}\n")
+        if (c.composer.isNotEmpty()) head.append("[00:00.02]作曲：${c.composer}\n")
+        if (c.arranger.isNotEmpty()) head.append("[00:00.03]編曲：${c.arranger}\n")
+        if (c.producer.isNotEmpty()) head.append("[00:00.04]製作人：${c.producer}\n")
         return head.toString() + lyrics
     }
 

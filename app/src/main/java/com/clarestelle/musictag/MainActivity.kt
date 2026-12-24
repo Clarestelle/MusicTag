@@ -41,6 +41,8 @@ import androidx.core.app.ActivityCompat
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
 import org.jaudiotagger.tag.images.ArtworkFactory
@@ -1104,11 +1106,11 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
             }
         }
         if (prefOn("src_youtube")) runCatching {
-            val body = okhttp3.RequestBody.create(
-                okhttp3.MediaType.parse("application/json"),
+            val body = (
                 "{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\"," +
                 "\"clientVersion\":\"1.20240101.01.00\"}},\"query\":\"$title $artist\"," +
                 "\"params\":\"EgWKAQIIAWoMEA4QChADEAQQCRAF\"}")
+                .toRequestBody("application/json".toMediaType())
             val resp = client.newCall(Request.Builder()
                 .url("https://music.youtube.com/youtubei/v1/search" +
                     "?key=AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30")

@@ -368,6 +368,9 @@ class MainActivity : AppCompatActivity() {
             minLines = 5; maxLines = 8; gravity = Gravity.TOP
             isVerticalScrollBarEnabled = true
             movementMethod = android.text.method.ScrollingMovementMethod()
+            setOnTouchListener { v, _ ->
+                v.parent?.requestDisallowInterceptTouchEvent(true); false
+            }
         }
         val pickBtn = pillButton("選檔案", pink)
         val searchBtn = pillButton("多源搜尋", deepPink)
@@ -744,10 +747,24 @@ class MainActivity : AppCompatActivity() {
             val items = withContext(Dispatchers.IO) {
                 runCatching {
                     val q = URLEncoder.encode("$title $artist", "UTF-8")
-                    val arr = JSONObject(get(
-                        "https://itunes.apple.com/search?term=$q&media=music&limit=5&country=TW&lang=zh_tw"))
-                        .getJSONArray("results")
-                    (0 until arr.length()).map { arr.getJSONObject(it) }
+                    val all = mutableListOf<JSONObject>()
+                    for (cc in linkedSetOf("TW", ipCountry(), "US")) {
+                        runCatching {
+                            val arr = JSONObject(get(
+                                "https://itunes.apple.com/search?term=$q&media=music" +
+                                "&limit=10&country=$cc" +
+                                if (cc == "TW") "&lang=zh_tw" else ""))
+                                .getJSONArray("results")
+                            for (i in 0 until arr.length()) all.add(arr.getJSONObject(i))
+                        }
+                    }
+                    all.distinctBy { it.optString("trackName") + it.optString("artistName") +
+                        it.optString("collectionName") }
+                        .filter { acceptMatch(title, artist, it.optString("trackName"),
+                            it.optString("artistName")) }
+                        .sortedByDescending { matchScore(title, artist,
+                            it.optString("trackName"), it.optString("artistName")) }
+                        .take(5)
                 }.getOrDefault(emptyList())
             }
             candidateList.removeAllViews()
@@ -775,7 +792,7 @@ class MainActivity : AppCompatActivity() {
                                 bytes?.let { showCover(it) }
                             }
                         }
-                        status.text = "已套用候選 💕 再按搜尋補歌詞"
+                        status.text = "已套用候選"
                     }
                 })
             }

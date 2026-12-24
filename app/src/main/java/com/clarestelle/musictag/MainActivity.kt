@@ -927,6 +927,40 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (lyrics.isEmpty()) runCatching {
+            // Musixmatch（免費桌面介面，同步歌詞）
+            val tok = JSONObject(get("https://apic-desktop.musixmatch.com/ws/1.1/" +
+                "token.get?app_id=web-desktop-app-v1.0"))
+                .getJSONObject("message").getJSONObject("body").optString("user_token")
+            val q = URLEncoder.encode("$title $artist", "UTF-8")
+            val search = JSONObject(get("https://apic-desktop.musixmatch.com/ws/1.1/" +
+                "track.search?q=$q&page_size=5&app_id=web-desktop-app-v1.0&usertoken=$tok"))
+            val tracks = search.getJSONObject("message").getJSONObject("body")
+                .getJSONArray("track_list")
+            if (tracks.length() > 0) {
+                val track = tracks.getJSONObject(0).getJSONObject("track")
+                if (acceptMatch(title, artist, track.optString("track_name"),
+                        track.optString("artist_name"))) {
+                    val sub = JSONObject(get("https://apic-desktop.musixmatch.com/ws/1.1/" +
+                        "track.subtitle.get?track_id=${track.optLong("track_id")}" +
+                        "&subtitle_format=lrc&app_id=web-desktop-app-v1.0&usertoken=$tok"))
+                    lyrics = toTrad(sub.getJSONObject("message").getJSONObject("body")
+                        .getJSONObject("subtitle").optString("subtitle_body"))
+                }
+            }
+        }
+        if (lyrics.isEmpty()) runCatching {
+            // Megalobiz（免費 LRC 站）
+            val q = URLEncoder.encode("$title $artist", "UTF-8")
+            val html = get("https://www.megalobiz.com/search/all?qry=$q")
+            val link = Regex("href=\"(/lrc/maker/[^\"]+)\"").find(html)?.groupValues?.get(1)
+            if (link != null) {
+                val page = get("https://www.megalobiz.com$link")
+                val body = Regex("\\[\\d{2}:\\d{2}[^<]+").findAll(page)
+                    .joinToString("\n") { it.value.trim() }
+                if (body.isNotEmpty()) lyrics = toTrad(body)
+            }
+        }
+        if (lyrics.isEmpty()) runCatching {
             val a = URLEncoder.encode(artist, "UTF-8")
             val t = URLEncoder.encode(title, "UTF-8")
             lyrics = toTrad(JSONObject(get("https://api.lyrics.ovh/v1/$a/$t"))

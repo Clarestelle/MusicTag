@@ -147,31 +147,92 @@ class MainActivity : AppCompatActivity() {
         override fun getItemCount() = items.size
         override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int):
                 RecyclerView.ViewHolder {
-            val tv = TextView(parent.context).apply {
-                layoutParams = RecyclerView.LayoutParams(-1, -2)
-                setPadding(dp(16), dp(14), dp(16), dp(14))
-                if (viewType == 1) {
-                    val out = android.util.TypedValue()
-                    theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
-                    setBackgroundResource(out.resourceId)
-                    isClickable = true; isFocusable = true
+            if (viewType == 0) {
+                val tv = TextView(parent.context).apply {
+                    layoutParams = RecyclerView.LayoutParams(-1, -2)
+                    setPadding(dp(16), dp(14), dp(16), dp(14)); textSize = 15f
+                    typeface = Typeface.DEFAULT_BOLD
                 }
+                return object : RecyclerView.ViewHolder(tv) {}
             }
-            return object : RecyclerView.ViewHolder(tv) {}
+            val row = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = RecyclerView.LayoutParams(-1, -2)
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                val out = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
+                setBackgroundResource(out.resourceId)
+                isClickable = true; isFocusable = true
+            }
+            val cover = ImageView(parent.context).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Color.parseColor("#FCE4EC"))
+            }
+            val texts = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    setMargins(dp(14), 0, dp(8), 0) }
+            }
+            val title = TextView(parent.context).apply {
+                textSize = 16f; maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            val sub = TextView(parent.context).apply {
+                textSize = 14f; maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                alpha = 0.65f
+            }
+            texts.addView(title); texts.addView(sub)
+            val dur = TextView(parent.context).apply { textSize = 13f; alpha = 0.65f }
+            row.addView(cover); row.addView(texts); row.addView(dur)
+            row.tag = arrayOf(cover, title, sub, dur)
+            return object : RecyclerView.ViewHolder(row) {}
         }
+        private val coverCache = android.util.LruCache<Long, android.graphics.Bitmap>(128)
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            val tv = holder.itemView as TextView
             when (val item = items[position]) {
                 is Song -> {
-                    tv.text = "${item.title}\n${item.artist}《${item.album}》"
-                    tv.textSize = 16f
-                    tv.setOnClickListener {
+                    @Suppress("UNCHECKED_CAST")
+                    val parts = holder.itemView.tag as Array<android.view.View>
+                    val cover = parts[0] as ImageView
+                    (parts[1] as TextView).text = item.title
+                    (parts[2] as TextView).text = "${item.artist} · ${item.album}"
+                    val sec = (item.durationMs / 1000).toInt()
+                    (parts[3] as TextView).text =
+                        if (sec > 0) "%d:%02d".format(sec / 60, sec % 60) else ""
+                    cover.setImageBitmap(null)
+                    cover.tag = item.id
+                    val cached = coverCache.get(item.id)
+                    if (cached != null) cover.setImageBitmap(cached)
+                    else CoroutineScope(Dispatchers.IO).launch {
+                        val bmp = runCatching {
+                            contentResolver.loadThumbnail(
+                                ContentUris.withAppendedId(
+                                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id),
+                                android.util.Size(160, 160), null)
+                        }.getOrNull() ?: runCatching {
+                            val artUri = ContentUris.withAppendedId(
+                                Uri.parse("content://media/external/audio/albumart"),
+                                item.albumId)
+                            contentResolver.openInputStream(artUri)?.use {
+                                android.graphics.BitmapFactory.decodeStream(it) }
+                        }.getOrNull()
+                        if (bmp != null) {
+                            coverCache.put(item.id, bmp)
+                            withContext(Dispatchers.Main) {
+                                if (cover.tag == item.id) cover.setImageBitmap(bmp)
+                            }
+                        }
+                    }
+                    holder.itemView.setOnClickListener {
                         showPage(1)
                         loadSong(ContentUris.withAppendedId(
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id),
                             item.fileName.ifEmpty { "${item.title}.mp3" })
                     }
-                    tv.setOnLongClickListener {
+                    holder.itemView.setOnLongClickListener {
                         val uri = ContentUris.withAppendedId(
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id)
                         runCatching { startActivity(Intent(Intent.ACTION_VIEW).apply {
@@ -180,11 +241,7 @@ class MainActivity : AppCompatActivity() {
                         true
                     }
                 }
-                else -> {
-                    tv.text = item.toString(); tv.textSize = 15f
-                    typefaceBold(tv)
-                    tv.setOnClickListener(null)
-                }
+                else -> (holder.itemView as TextView).text = item.toString()
             }
         }
         private fun typefaceBold(tv: TextView) { tv.typeface = Typeface.DEFAULT_BOLD }
@@ -433,14 +490,15 @@ class MainActivity : AppCompatActivity() {
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
                         MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
-                        MediaStore.Audio.Media.DISPLAY_NAME),
+                        MediaStore.Audio.Media.DISPLAY_NAME,
+                        MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION),
                     "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > ${getSharedPreferences("musictag", MODE_PRIVATE).getInt("min_sec", 30) * 1000}", null,
                     "${MediaStore.Audio.Media.TITLE} ASC"
                 )?.use { c ->
                     while (c.moveToNext()) {  // 不設上限，掃全部
                         list.add(Song(c.getLong(0), c.getString(1) ?: "",
                             c.getString(2) ?: "", c.getString(3) ?: "",
-                            c.getString(4) ?: ""))
+                            c.getString(4) ?: "", c.getLong(5), c.getLong(6)))
                     }
                 }
                 list
@@ -772,7 +830,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     data class Song(val id: Long, val title: String, val artist: String,
-                    val album: String, val fileName: String)
+                    val album: String, val fileName: String,
+                    val albumId: Long = 0, val durationMs: Long = 0)
 
     private fun lyricsDir(): String =
         getSharedPreferences("musictag", MODE_PRIVATE)

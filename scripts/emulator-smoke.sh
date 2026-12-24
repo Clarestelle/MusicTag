@@ -187,7 +187,7 @@ if tap_text "晴天"; then
     shot 05-search-scrolled; dump_ui 05-search-scrolled
     adb shell input swipe 540 1900 540 600 400; sleep 1
     adb shell input swipe 540 1900 540 600 400; sleep 2
-    if tap_text "寫回原檔案"; then
+    if tap_text "寫回"; then
       sleep 4
       print_ui_texts writeback-consent
       tap_text "Allow" || true

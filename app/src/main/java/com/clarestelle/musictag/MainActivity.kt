@@ -1010,7 +1010,9 @@ class MainActivity : AppCompatActivity() {
                       val sources: MutableList<String> = mutableListOf())
 
    
-private fun normName(x: String): String = x.lowercase()
+private fun normName(x: String): String =
+java.text.Normalizer.normalize(x.lowercase(), java.text.Normalizer.Form.NFD)
+.replace(Regex("\\p{Mn}+"), "")
 .replace(Regex("\\(feat\\.[^)]*\\)"), "")
 .replace(Regex("[\\s\\-_/·・《》〈〉()（）\\[\\]'\".,，。:：!！?？]"), "")
 
@@ -1039,7 +1041,8 @@ val titleChinese = title.any { it.code in 0x4E00..0x9FFF}
 val candChinese = (candTitle + candArtist).any { it.code in 0x4E00..0x9FFF}
 if (titleChinese && !candChinese) return 0.0
 val artistChinese = artist.any { it.code in 0x4E00..0x9FFF }
-if (artistChinese && ca.isNotEmpty() &&
+// 中英混合：歌名完全吻合時，歌手名中英寫法不同不扣分
+if (artistChinese && ca.isNotEmpty() && t != ct &&
     !candArtist.any { it.code in 0x4E00..0x9FFF }) score -= 0.3
 return score
 }

@@ -679,9 +679,14 @@ class MainActivity : AppCompatActivity() {
         pickedName = name.substringBeforeLast('.')
         try {
             val tag = AudioFileIO.read(tmp).tag
-            titleIn.setText(tag?.getFirst(FieldKey.TITLE)?.ifEmpty { null }
-                ?: name.substringBeforeLast('.'))
-            artistIn.setText(tag?.getFirst(FieldKey.ARTIST) ?: "")
+            val base = name.substringBeforeLast('.')
+            if (base.contains(" - ")) {
+                val parts = base.split(" - ", limit = 2)
+                artistIn.setText(parts[0].trim()); titleIn.setText(parts[1].trim())
+            } else {
+                titleIn.setText(tag?.getFirst(FieldKey.TITLE)?.ifEmpty { null } ?: base)
+                artistIn.setText(tag?.getFirst(FieldKey.ARTIST) ?: "")
+            }
             albumIn.setText(tag?.getFirst(FieldKey.ALBUM) ?: "")
             yearIn.setText(tag?.getFirst(FieldKey.YEAR) ?: "")
             genreIn.setText(tag?.getFirst(FieldKey.GENRE) ?: "")
@@ -853,7 +858,7 @@ class MainActivity : AppCompatActivity() {
                                 tag.getFirst(FieldKey.ALBUM).isNotEmpty() &&
                                 tag.firstArtwork != null
                             if (complete) { tmp.delete(); return@runCatching true }
-                            val r = fetchSources(song.title, song.artist)
+                            val r = fetchSources(song.fileName.substringBeforeLast('.'), "")
                             if (r.sources.isEmpty()) { tmp.delete(); return@runCatching false }
                             if (r.title.isNotEmpty()) tag.setField(FieldKey.TITLE, r.title)
                             if (r.artist.isNotEmpty()) tag.setField(FieldKey.ARTIST, r.artist)
@@ -905,7 +910,7 @@ class MainActivity : AppCompatActivity() {
                                 .ifEmpty { song.title }
                             if (base in existing) return@runCatching 2
                             val lyrics = lyricsWithHeader(song.title, song.artist, song.album,
-                                fetchLyrics(song.title, song.artist))
+                                fetchLyrics(song.fileName.substringBeforeLast('.'), ""))
                             if (lyrics.isEmpty()) 0
                             else if (saveLyricsLrc(base, lyrics) != null) 1 else 0
                         }.getOrDefault(0)

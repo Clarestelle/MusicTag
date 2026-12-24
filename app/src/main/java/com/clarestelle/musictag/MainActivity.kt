@@ -1106,17 +1106,10 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
             }
         }
         if (prefOn("src_youtube")) runCatching {
-            val body = okhttp3.RequestBody.create(
-                "{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\"," +
-                "\"clientVersion\":\"1.20240101.01.00\"}},\"query\":\"$title $artist\"," +
-                "\"params\":\"EgWKAQIIAWoMEA4QChADEAQQCRAF\"}".toByteArray(),
-                "application/json".toMediaType())
-            val resp = client.newCall(Request.Builder()
-                .url("https://music.youtube.com/youtubei/v1/search" +
-                    "?key=AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30")
-                .post(body).build()).execute().use { it.body?.string() ?: "" }
-            val ct = Regex("\"musicResponsiveListItemRenderer\".*?\"text\":\"([^\"]+)\"",
-                RegexOption.DOT_MATCHES_ALL).find(resp)?.groupValues?.get(1)
+            val html = get("https://music.youtube.com/search?q=" +
+                URLEncoder.encode("$title $artist", "UTF-8"))
+            val ct = Regex("\"title\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"")
+                .find(html)?.groupValues?.get(1)
             if (ct != null && acceptMatch(title, artist, ct, artist)) {
                 if (r.title.isEmpty()) r.title = ct
                 r.sources.add("YouTube Music")

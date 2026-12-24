@@ -683,7 +683,8 @@ class MainActivity : AppCompatActivity() {
                     arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
                         MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
                         MediaStore.Audio.Media.DISPLAY_NAME,
-                        MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION),
+                        MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION,
+                        MediaStore.Audio.Media.DATA),
                     "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > ${getSharedPreferences("musictag", MODE_PRIVATE).getInt("min_sec", 30) * 1000}", null,
                     when (getSharedPreferences("musictag", MODE_PRIVATE).getString("sort_by", "歌名")) {
                         "歌手" -> "${MediaStore.Audio.Media.ARTIST} ASC"
@@ -693,7 +694,7 @@ class MainActivity : AppCompatActivity() {
                     while (c.moveToNext()) {  // 不設上限，掃全部
                         list.add(Song(c.getLong(0), c.getString(1) ?: "",
                             c.getString(2) ?: "", c.getString(3) ?: "",
-                            c.getString(4) ?: "", c.getLong(5), c.getLong(6)))
+                            c.getString(4) ?: "", c.getLong(5), c.getLong(6), c.getString(7) ?: ""))
                     }
                 }
                 list
@@ -951,7 +952,7 @@ class MainActivity : AppCompatActivity() {
                             tmp.delete()
                             if (r.lyrics.isNotEmpty())
                                 saveLyricsLrc(song.fileName.substringBeforeLast('.')
-                                    .ifEmpty { song.title.ifEmpty { r.title } }, r.lyrics)
+                                    .ifEmpty { song.title.ifEmpty { r.title } }, r.lyrics, song.path)
                             true
                         }.getOrDefault(false)
                     }
@@ -984,7 +985,7 @@ class MainActivity : AppCompatActivity() {
                             val lyrics = lyricsWithHeader(song.title, song.artist, song.album,
                                 fetchLyrics(song.fileName.substringBeforeLast('.'), ""))
                             if (lyrics.isEmpty()) 0
-                            else if (saveLyricsLrc(base, lyrics) != null) 1 else 0
+                            else if (saveLyricsLrc(base, lyrics, song.path) != null) 1 else 0
                         }.getOrDefault(0)
                     }
                 }.awaitAll()
@@ -1147,7 +1148,7 @@ class MainActivity : AppCompatActivity() {
 
     data class Song(val id: Long, val title: String, val artist: String,
                     val album: String, val fileName: String,
-                    val albumId: Long = 0, val durationMs: Long = 0)
+                    val albumId: Long = 0, val durationMs: Long = 0, val path: String = "")
 
     private fun lyricsDir(): String =
         getSharedPreferences("musictag", MODE_PRIVATE)
@@ -1539,9 +1540,31 @@ private fun fetchSources(rawTitle: String, rawArtist: String, force: Boolean = f
      * Android 10+ 直接寫 Download 路徑會被系統擋，改走 MediaStore Downloads，
      * 不需任何儲存權限；同名舊檔先刪再寫，保證是最新歌詞。
      */
-    private fun saveLyricsLrc(rawName: String, text: String): String? {
+    private fun saveLyricsLrc(rawName: String, text: String, songPath: String = ""): String? {
         val name = rawName.trim().ifEmpty { "lyrics" }
             .replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".lrc"
+        // 歌詞與歌曲同路徑
+        if (songPath.isNotEmpty()) {
+            val dir = File(songPath).parentFile
+            if (dir != null) runCatching {
+                val f = File(dir, name); f.writeText(text); return f.absolutePath
+            }
+            if (Build.VERSION.SDK_INT >= 29 && dir != null) runCatching {
+                val rel = dir.absolutePath
+                    .removePrefix("/storage/emulated/0/").trim('/') + "/"
+                val uri = contentResolver.insert(
+                    MediaStore.Files.getContentUri("external"), ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
+                    })
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri, "wt")?.use {
+                        it.write(text.toByteArray(Charsets.UTF_8)) }
+                    return File(dir, name).absolutePath
+                }
+            }
+        }
         return runCatching {
             if (Build.VERSION.SDK_INT >= 29) {
                 val rel = "Download/${lyricsDir()}/"

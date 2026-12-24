@@ -521,9 +521,19 @@ class MainActivity : AppCompatActivity() {
         }
         searchBtn.setOnClickListener { searchAll() }
         coverView.setOnClickListener {
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE)
-            }, 3)
+            MaterialAlertDialogBuilder(this)
+                .setTitle("封面")
+                .setItems(arrayOf("從相簿選圖", "多源搜尋封面", "移除封面")) { _, which ->
+                    when (which) {
+                        0 -> startActivityForResult(
+                            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                type = "image/*"
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                            }, 3)
+                        1 -> searchAll()
+                        2 -> { coverBytes = null; coverView.setImageBitmap(null) }
+                    }
+                }.show()
         }
         saveBtn.setOnClickListener { saveTags() }
 

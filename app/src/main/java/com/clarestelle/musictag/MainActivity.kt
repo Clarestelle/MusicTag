@@ -1185,7 +1185,9 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
             runCatching { creditsFromWiki(title, artist, album) }.getOrNull() }
         val mbFuture = java.util.concurrent.CompletableFuture.supplyAsync {
             runCatching { creditsFromMusicBrainz(title, artist) }.getOrNull() }
-        listOf(wikiFuture, mbFuture).forEach { f ->
+        val enFuture = java.util.concurrent.CompletableFuture.supplyAsync {
+            runCatching { creditsFromWikiEn(title, artist) }.getOrNull() }
+        listOf(wikiFuture, enFuture, mbFuture).forEach { f ->
             runCatching { f.get(12, TimeUnit.SECONDS) }.getOrNull()?.let { o ->
                 if (c.lyricist.isEmpty()) c.lyricist = o.lyricist
                 if (c.composer.isEmpty()) c.composer = o.composer
@@ -1248,6 +1250,37 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
         }
         return if (c.lyricist.isEmpty() && c.composer.isEmpty() &&
             c.arranger.isEmpty() && c.producer.isEmpty()) null else c
+    }
+
+
+    private fun creditsFromWikiEn(title: String, artist: String): Credits? {
+        val c = Credits()
+        val q = URLEncoder.encode("$title $artist song", "UTF-8")
+        val arr = JSONObject(get(
+            "https://en.wikipedia.org/w/api.php?action=query&list=search" +
+            "&srsearch=$q&format=json&srlimit=3"))
+            .optJSONObject("query")?.optJSONArray("search") ?: return null
+        for (i in 0 until arr.length()) {
+            val page = arr.optJSONObject(i)?.optString("title") ?: continue
+            if (!page.lowercase().contains(title.lowercase().take(12))) continue
+            val p = URLEncoder.encode(page, "UTF-8")
+            val wt = JSONObject(get(
+                "https://en.wikipedia.org/w/api.php?action=parse&page=$p" +
+                "&prop=wikitext&format=json"))
+                .optJSONObject("parse")?.optJSONObject("wikitext")?.optString("*") ?: ""
+            fun field(vararg names: String): String {
+                for (name in names) Regex("\\|\\s*$name\\s*=\\s*(.+)").find(wt)
+                    ?.groupValues?.get(1)?.let { return cleanName(it) }
+                return ""
+            }
+            c.lyricist = field("writer", "lyrics", "lyricist")
+            c.composer = field("composer", "music")
+            c.producer = field("producer")
+            if (c.lyricist.isNotEmpty() || c.composer.isNotEmpty() ||
+                c.producer.isNotEmpty()) break
+        }
+        return if (c.lyricist.isEmpty() && c.composer.isEmpty() &&
+            c.producer.isEmpty()) null else c
     }
 
     private fun creditsFromMusicBrainz(title: String, artist: String): Credits? {

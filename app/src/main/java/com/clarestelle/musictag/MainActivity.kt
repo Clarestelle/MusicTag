@@ -872,14 +872,50 @@ class MainActivity : AppCompatActivity() {
                       var lyrics: String = "", var cover: ByteArray? = null,
                       val sources: MutableList<String> = mutableListOf())
 
-    private fun fetchSources(title: String, artist: String): Result {
+   
+private fun normName(x: String): String = x.lowercase()
+.replace(Regex("\\(feat\\.[^)]*\\)"), "")
+.replace(Regex("[\\s\\-_/·・《》〈〉()（）\\[\\]'\".,，。:：!！?？]"), "")
+
+/** 候選與原歌名/歌手相似度 0~1，中文歌不接受無關外文結果 */
+private fun matchScore(title: String, artist: String,
+candTitle: String, candArtist: String): Double {
+val t = normName(title); val ct = normName(candTitle)
+val a = normName(artist); val ca = normName(candArtist)
+if (t.isEmpty() || ct.isEmpty()) return 0.0
+var score = when {
+t == ct -> 0.7
+ct.contains(t) || t.contains(ct) -> 0.55
+else -> {
+val common = t.toSet().intersect(ct.toSet()).size
+0.5 * common.toDouble() / maxOf(t.toSet().size, ct.toSet().size)
+}
+}
+if (a.isNotEmpty() && ca.isNotEmpty()) {
+if (a == ca || ca.contains(a) || a.contains(ca)) score += 0.3
+else {
+val common = a.toSet().intersect(ca.toSet()).size
+score += 0.15 * common.toDouble() / maxOf(a.toSet().size, ca.toSet().size)
+}
+} else score += 0.1
+val titleChinese = title.any { it.code in 0x4E00..0x9FFF}
+val candChinese = (candTitle + candArtist).any { it.code in 0x4E00..0x9FFF}
+if (titleChinese &&!candChinese) score -= 0.5
+return score
+}
+
+private fun acceptMatch(title: String, artist: String,
+candTitle: String, candArtist: String): Boolean =
+matchScore(title, artist, candTitle, candArtist) >= 0.45
+
+ private fun fetchSources(title: String, artist: String): Result {
         fetchCache["$title|$artist"]?.let { return it }
         val r = Result()
         val lyricsFuture = java.util.concurrent.CompletableFuture.supplyAsync {
             fetchLyrics(title, artist) }
         val q = URLEncoder.encode("$title $artist", "UTF-8")
         runCatching {
-            val arr = JSONObject(get("https://itunes.apple.com/search?term=$q&media=music&limit=1&country=TW&lang=zh_tw"))
+            val arr = JSONObject(get("https://itunes.apple.com/search?term=$q&media=music&limit=10&country=TW&lang=zh_tw"))
                 .getJSONArray("results")
             if (arr.length() > 0) {
                 val o = arr.getJSONObject(0)
@@ -896,7 +932,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (r.album.isEmpty() || r.cover == null) runCatching {
-            val arr = JSONObject(get("https://api.deezer.com/search?q=$q&limit=1")).getJSONArray("data")
+            val arr = JSONObject(get("https://api.deezer.com/search?q=$q&limit=10")).getJSONArray("data")
             if (arr.length() > 0) {
                 val o = arr.getJSONObject(0)
                 if (r.title.isEmpty()) r.title = o.optString("title")

@@ -940,9 +940,16 @@ class MainActivity : AppCompatActivity() {
             val t = URLEncoder.encode(title, "UTF-8")
             val a = URLEncoder.encode(artist, "UTF-8")
             val arr = JSONArray(get("https://lrclib.net/api/search?track_name=$t&artist_name=$a"))
-            if (arr.length() > 0) {
-                val o = arr.getJSONObject(0)
-                lyrics = toTrad(o.optString("syncedLyrics").ifEmpty { o.optString("plainLyrics") })
+            var best: JSONObject? = null; var bestScore = 0.45
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val sc = matchScore(title, artist, o.optString("trackName"),
+                    o.optString("artistName"))
+                if (sc >= bestScore) { bestScore = sc; best = o }
+            }
+            if (best != null) {
+                lyrics = toTrad(best.optString("syncedLyrics")
+                    .ifEmpty { best.optString("plainLyrics") })
             }
         }
         if (lyrics.isEmpty()) runCatching {
@@ -1030,7 +1037,10 @@ score += 0.15 * common.toDouble() / maxOf(a.toSet().size, ca.toSet().size)
 } else score += 0.1
 val titleChinese = title.any { it.code in 0x4E00..0x9FFF}
 val candChinese = (candTitle + candArtist).any { it.code in 0x4E00..0x9FFF}
-if (titleChinese &&!candChinese) score -= 0.5
+if (titleChinese && !candChinese) return 0.0
+val artistChinese = artist.any { it.code in 0x4E00..0x9FFF }
+if (artistChinese && ca.isNotEmpty() &&
+    !candArtist.any { it.code in 0x4E00..0x9FFF }) score -= 0.3
 return score
 }
 

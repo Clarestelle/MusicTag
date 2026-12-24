@@ -981,7 +981,17 @@ private fun acceptMatch(title: String, artist: String,
 candTitle: String, candArtist: String): Boolean =
 matchScore(title, artist, candTitle, candArtist) >= if (prefOn("strict_match")) 0.45 else 0.2
 
- private fun fetchSources(title: String, artist: String, force: Boolean = false): Result {
+     @Volatile private var detectedCountry: String? = null
+    private fun ipCountry(): String {
+        detectedCountry?.let { return it }
+        val c = runCatching {
+            JSONObject(get("https://ipapi.co/json/")).optString("country_code")
+        }.getOrDefault("")
+        detectedCountry = c.ifEmpty { "TW" }
+        return detectedCountry!!
+    }
+
+private fun fetchSources(title: String, artist: String, force: Boolean = false): Result {
         if (force) fetchCache.remove("$title|$artist")
         fetchCache["$title|$artist"]?.let { return it }
         val r = Result()

@@ -478,6 +478,13 @@ class MainActivity : AppCompatActivity() {
         settingsCard.addView(section("外觀"))
         settingsCard.addView(fieldView(themeIn))
         settingsCard.addView(opt("dynamic_color", "動態配色"))
+        settingsCard.addView(section("關於"))
+        val checkBtn = pillButton("檢查更新", deepPink)
+        checkBtn.setOnClickListener { checkUpdate() }
+        settingsCard.addView(checkBtn)
+        val logBtn = pillButton("更新日誌", deepPink)
+        logBtn.setOnClickListener { showChangelog() }
+        settingsCard.addView(logBtn)
         val settingsScroll = ScrollView(this).apply { addView(settingsCard) }
         pageSettings = settingsScroll; settingsScroll.visibility = android.view.View.GONE
 
@@ -541,6 +548,8 @@ class MainActivity : AppCompatActivity() {
         saveBtn.setOnClickListener { saveTags() }
 
         if (!hasAudioPermission() && !audioPermAsked()) requestAudioPermission()
+        else if (hasAudioPermission() && prefOn("auto_scan")) scanLocalSongs()
+        checkUpdate(silent = true)
     }
 
     private fun applyThemeMode() {
@@ -551,6 +560,66 @@ class MainActivity : AppCompatActivity() {
             "淺色" -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
             else -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         })
+    }
+
+
+    private fun currentRun(): Int =
+        packageManager.getPackageInfo(packageName, 0).versionName
+            ?.substringAfterLast('.')?.toIntOrNull() ?: 0
+
+    private fun checkUpdate(silent: Boolean = false) {
+        scope.launch {
+            val latest = withContext(Dispatchers.IO) {
+                runCatching {
+                    val arr = JSONObject(get(
+                        "https://api.github.com/repos/Clarestelle/MusicTag/actions/runs" +
+                        "?per_page=10")).optJSONArray("workflow_runs")
+                    var best = 0; var url = ""
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        if (o.optString("name") == "Build MusicTag" &&
+                            o.optString("conclusion") == "success" &&
+                            o.optInt("run_number") > best) {
+                            best = o.optInt("run_number"); url = o.optString("html_url")
+                        }
+                    }
+                    best to url
+                }.getOrDefault(0 to "")
+            }
+            if (latest.first > currentRun() && latest.second.isNotEmpty()) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("有新版本 1.0.${latest.first}")
+                    .setMessage("目前 1.0.${currentRun()}，要去下載嗎？")
+                    .setPositiveButton("下載") { _, _ ->
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latest.second)))
+                    }
+                    .setNegativeButton("稍後", null).show()
+            } else if (!silent) {
+                status.text = "已是最新版 1.0.${currentRun()}"
+            }
+        }
+    }
+
+    private fun showChangelog() {
+        scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    val arr = JSONArray(get(
+                        "https://api.github.com/repos/Clarestelle/MusicTag/commits?per_page=15"))
+                    val sb = StringBuilder()
+                    for (i in 0 until arr.length()) {
+                        val msg = arr.getJSONObject(i).optJSONObject("commit")
+                            ?.optString("message")?.lineSequence()?.firstOrNull() ?: ""
+                        if (msg.isNotEmpty()) sb.append("• ").append(msg).append("\n")
+                    }
+                    sb.toString()
+                }.getOrDefault("讀不到更新日誌")
+            }
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle("更新日誌")
+                .setMessage(text.ifEmpty { "讀不到更新日誌" })
+                .setPositiveButton("好", null).show()
+        }
     }
 
     private fun prefOn(key: String): Boolean =

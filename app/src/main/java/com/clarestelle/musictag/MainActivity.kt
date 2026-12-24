@@ -350,16 +350,14 @@ class MainActivity : AppCompatActivity() {
         // 編輯頁
         val editCard = card()
         coverView = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(200), dp(200)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; setMargins(0, 0, 0, dp(16))
-            }
+            layoutParams = LinearLayout.LayoutParams(dp(140), dp(140))
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = "封面，點按換圖"
         }
         val coverCard = MaterialCardView(this).apply {
             radius = dp(16).toFloat(); cardElevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; setMargins(0, 0, 0, dp(16)) }
+                setMargins(0, 0, dp(12), 0) }
             addView(coverView)
         }
         titleIn = field("歌名"); artistIn = field("歌手"); albumIn = field("專輯")
@@ -372,8 +370,20 @@ class MainActivity : AppCompatActivity() {
         val pickBtn = pillButton("選檔案", pink)
         val searchBtn = pillButton("多源搜尋", deepPink)
         val saveBtn = pillButton("寫回", purple)
-        editCard.addView(coverCard)
-        listOf(titleIn, artistIn, albumIn).forEach { editCard.addView(fieldView(it)) }
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 0, 0, dp(12)) }
+        }
+        headRow.addView(coverCard)
+        val headCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        headCol.addView(fieldView(titleIn)); headCol.addView(fieldView(artistIn))
+        headRow.addView(headCol)
+        editCard.addView(headRow)
+        editCard.addView(fieldView(albumIn))
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(yearIn, genreIn, trackIn).forEach {
             fieldView(it).layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
@@ -381,7 +391,13 @@ class MainActivity : AppCompatActivity() {
             row.addView(fieldView(it))
         }
         editCard.addView(row)
-        editCard.addView(pickBtn); editCard.addView(searchBtn)
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(pickBtn, searchBtn).forEach {
+            it.layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+                setMargins(dp(4), 0, dp(4), dp(12)) }
+            btnRow.addView(it)
+        }
+        editCard.addView(btnRow)
         candidateList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         editCard.addView(candidateList)
         editCard.addView(fieldView(lyricsIn)); editCard.addView(saveBtn)

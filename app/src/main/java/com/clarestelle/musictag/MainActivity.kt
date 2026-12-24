@@ -418,6 +418,10 @@ class MainActivity : AppCompatActivity() {
                 isChecked = prefs.getBoolean(key, def)
                 setPadding(0, dp(10), 0, dp(10))
                 switches[key] = this
+                setOnCheckedChangeListener { _, checked ->
+                    getSharedPreferences("musictag", MODE_PRIVATE).edit()
+                        .putBoolean(key, checked).apply()
+                }
             }
         val lyricsDirIn = field("歌詞資料夾").apply {
             setText(prefs.getString("lyrics_dir", "MusicTagLyrics")) }
@@ -1029,10 +1033,17 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
                 r.sources.add("iTunes $bestCountry")
             }
         }
-        if ((r.album.isEmpty() || r.cover == null) && prefOn("src_deezer")) runCatching {
+        if (prefOn("src_deezer")) runCatching {
             val arr = JSONObject(get("https://api.deezer.com/search?q=$q&limit=10")).getJSONArray("data")
-            if (arr.length() > 0) {
-                val o = arr.getJSONObject(0)
+            var best: JSONObject? = null; var bestScore = 0.45
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val sc = matchScore(title, artist, o.optString("title"),
+                    o.getJSONObject("artist").optString("name"))
+                if (sc >= bestScore) { bestScore = sc; best = o }
+            }
+            if (best != null) {
+                val o = best
                 if (r.title.isEmpty()) r.title = o.optString("title")
                 if (r.artist.isEmpty()) r.artist = o.getJSONObject("artist").optString("name")
                 val alb = o.getJSONObject("album")
@@ -1044,7 +1055,38 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
                 r.sources.add("Deezer")
             }
         }
-        if (r.album.isEmpty() && prefOn("src_musicbrainz")) runCatching {
+        if (prefOn("src_spotify")) runCatching {
+            val html = get("https://open.spotify.com/search/" +
+                URLEncoder.encode("$title $artist", "UTF-8") + "/tracks")
+            val name = Regex("\"name\":\"([^\"]+)\",\"type\":\"track\"")
+                .find(html)?.groupValues?.get(1)
+            val img = Regex("https://i\.scdn\.co/image/[a-z0-9]+").find(html)?.value
+            if (name != null && acceptMatch(title, artist, name, artist)) {
+                if (r.title.isEmpty()) r.title = name
+                if (r.cover == null && img != null)
+                    r.cover = client.newCall(Request.Builder().url(img).build())
+                        .execute().use { it.body?.bytes() }
+                r.sources.add("Spotify")
+            }
+        }
+        if (prefOn("src_youtube")) runCatching {
+            val body = okhttp3.RequestBody.create(
+                okhttp3.MediaType.parse("application/json"),
+                "{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\"," +
+                "\"clientVersion\":\"1.20240101.01.00\"}},\"query\":\"$title $artist\"," +
+                "\"params\":\"EgWKAQIIAWoMEA4QChADEAQQCRAF\"}")
+            val resp = client.newCall(Request.Builder()
+                .url("https://music.youtube.com/youtubei/v1/search" +
+                    "?key=AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30")
+                .post(body).build()).execute().use { it.body?.string() ?: "" }
+            val ct = Regex("\"musicResponsiveListItemRenderer\".*?\"text\":\"([^\"]+)\"",
+                RegexOption.DOT_MATCHES_ALL).find(resp)?.groupValues?.get(1)
+            if (ct != null && acceptMatch(title, artist, ct, artist)) {
+                if (r.title.isEmpty()) r.title = ct
+                r.sources.add("YouTube Music")
+            }
+        }
+        if (prefOn("src_musicbrainz")) runCatching {
             val mq = URLEncoder.encode("recording:\"$title\" AND artist:\"$artist\"", "UTF-8")
             val arr = JSONObject(get(
                 "https://musicbrainz.org/ws/2/recording/?query=$mq&fmt=json&limit=1"))
@@ -1053,7 +1095,7 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
                 val o = arr.getJSONObject(0)
                 if (r.title.isEmpty()) r.title = o.optString("title")
                 o.optJSONArray("releases")?.optJSONObject(0)?.let {
-                    r.album = it.optString("title")
+                    if (r.album.isEmpty()) r.album = it.optString("title")
                     if (r.year.isEmpty()) r.year = it.optString("date").take(4)
                 }
                 r.sources.add("MusicBrainz")

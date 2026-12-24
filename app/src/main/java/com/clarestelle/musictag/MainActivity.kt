@@ -568,7 +568,7 @@ class MainActivity : AppCompatActivity() {
             ?.substringAfterLast('.')?.toIntOrNull() ?: 0
 
     private fun checkUpdate(silent: Boolean = false) {
-        scope.launch {
+        CoroutineScope(Dispatchers.Main).launch {
             val latest = withContext(Dispatchers.IO) {
                 runCatching {
                     val arr = JSONObject(get(
@@ -601,7 +601,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showChangelog() {
-        scope.launch {
+        CoroutineScope(Dispatchers.Main).launch {
             val text = withContext(Dispatchers.IO) {
                 runCatching {
                     val arr = JSONArray(get(

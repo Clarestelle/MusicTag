@@ -992,6 +992,59 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (lyrics.isEmpty()) runCatching {
+            // 網易雲（簡體自動轉繁體）
+            val q = URLEncoder.encode("$title $artist", "UTF-8")
+            val songs = JSONObject(get(
+                "https://music.163.com/api/cloudsearch/pc?s=$q&type=1&limit=5"))
+                .optJSONObject("result")?.optJSONArray("songs")
+            var bestId = 0L; var bestScore = 0.45
+            if (songs != null) for (i in 0 until songs.length()) {
+                val o = songs.getJSONObject(i)
+                val ar = o.optJSONArray("ar")?.optJSONObject(0)?.optString("name") ?: ""
+                val sc = matchScore(title, artist, o.optString("name"), ar)
+                if (sc >= bestScore) { bestScore = sc; bestId = o.optLong("id") }
+            }
+            if (bestId > 0) {
+                val lrc = JSONObject(get(
+                    "https://music.163.com/api/song/lyric?id=$bestId&lv=1&kv=1&tv=-1"))
+                    .optJSONObject("lrc")?.optString("lyric") ?: ""
+                if (lrc.isNotEmpty()) lyrics = toTrad(lrc)
+            }
+        }
+        if (lyrics.isEmpty()) runCatching {
+            // 酷我（簡體自動轉繁體）
+            val q = URLEncoder.encode("$title $artist", "UTF-8")
+            val text = get("https://search.kuwo.cn/r.s?all=$q&ft=music" +
+                "&itemset=web_2013&client=kt&pn=0&rn=5&rformat=json&encoding=utf8")
+                .replace("'", "\"")
+            val list = JSONObject(text).optJSONArray("abslist")
+            var bestId = ""; var bestScore = 0.45
+            if (list != null) for (i in 0 until list.length()) {
+                val o = list.getJSONObject(i)
+                val sc = matchScore(title, artist, o.optString("SONGNAME"),
+                    o.optString("ARTIST"))
+                if (sc >= bestScore) {
+                    bestScore = sc; bestId = o.optString("DC_TARGETID")
+                }
+            }
+            if (bestId.isNotEmpty()) {
+                val data = JSONObject(get(
+                    "https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=$bestId"))
+                    .optJSONObject("data")?.optJSONArray("lrclist")
+                if (data != null && data.length() > 0) {
+                    val sb = StringBuilder()
+                    for (i in 0 until data.length()) {
+                        val o = data.getJSONObject(i)
+                        val sec = o.optString("time").toDoubleOrNull() ?: 0.0
+                        val mm = (sec / 60).toInt(); val ss = sec % 60
+                        sb.append(String.format("[%02d:%05.2f]%s\n", mm, ss,
+                            o.optString("lineLyric")))
+                    }
+                    lyrics = toTrad(sb.toString())
+                }
+            }
+        }
+        if (lyrics.isEmpty()) runCatching {
             val a = URLEncoder.encode(artist, "UTF-8")
             val t = URLEncoder.encode(title, "UTF-8")
             lyrics = toTrad(JSONObject(get("https://api.lyrics.ovh/v1/$a/$t"))

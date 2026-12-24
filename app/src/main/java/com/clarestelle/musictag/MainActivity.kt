@@ -1096,7 +1096,7 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
                 URLEncoder.encode("$title $artist", "UTF-8") + "/tracks")
             val name = Regex("\"name\":\"([^\"]+)\",\"type\":\"track\"")
                 .find(html)?.groupValues?.get(1)
-            val img = Regex("https://i\.scdn\.co/image/[a-z0-9]+").find(html)?.value
+            val img = Regex("https://i\\.scdn\\.co/image/[a-z0-9]+").find(html)?.value
             if (name != null && acceptMatch(title, artist, name, artist)) {
                 if (r.title.isEmpty()) r.title = name
                 if (r.cover == null && img != null)
@@ -1108,7 +1108,7 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
         if (prefOn("src_youtube")) runCatching {
             val html = get("https://music.youtube.com/search?q=" +
                 URLEncoder.encode("$title $artist", "UTF-8"))
-            val ct = Regex("\"title\":\{\"runs\":\[\{\"text\":\"([^\"]+)\"")
+            val ct = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"([^\"]+)\"")
                 .find(html)?.groupValues?.get(1)
             if (ct != null && acceptMatch(title, artist, ct, artist)) {
                 if (r.title.isEmpty()) r.title = ct

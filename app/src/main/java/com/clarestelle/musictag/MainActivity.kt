@@ -462,6 +462,8 @@ class MainActivity : AppCompatActivity() {
         settingsCard.addView(opt("src_spotify", "Spotify"))
         settingsCard.addView(opt("src_youtube", "YouTube Music"))
         settingsCard.addView(opt("src_musicbrainz", "MusicBrainz"))
+        settingsCard.addView(opt("src_netease", "網易雲"))
+        settingsCard.addView(opt("src_kuwo", "酷我"))
         settingsCard.addView(opt("strict_match", "嚴格匹配（防亂配）"))
         settingsCard.addView(section("掃描與批次"))
         settingsCard.addView(fieldView(minSecIn))
@@ -1209,6 +1211,51 @@ private fun fetchSources(rawTitle: String, rawArtist: String, force: Boolean = f
             if (ct != null && acceptMatch(title, artist, ct, artist)) {
                 if (r.title.isEmpty()) r.title = ct
                 r.sources.add("YouTube Music")
+            }
+        }
+        if (prefOn("src_netease")) runCatching {
+            val songs = JSONObject(get(
+                "https://music.163.com/api/cloudsearch/pc?s=$q&type=1&limit=5"))
+                .optJSONObject("result")?.optJSONArray("songs")
+            var best: JSONObject? = null; var bestScore = 0.45
+            if (songs != null) for (i in 0 until songs.length()) {
+                val o = songs.getJSONObject(i)
+                val ar = o.optJSONArray("ar")?.optJSONObject(0)?.optString("name") ?: ""
+                val sc = matchScore(title, artist, o.optString("name"), ar)
+                if (sc >= bestScore) { bestScore = sc; best = o }
+            }
+            if (best != null) {
+                if (r.title.isEmpty()) r.title = toTrad(best.optString("name"))
+                val ar = best.optJSONArray("ar")?.optJSONObject(0)?.optString("name") ?: ""
+                if (r.artist.isEmpty() && ar.isNotEmpty()) r.artist = toTrad(ar)
+                val al = best.optJSONObject("al")
+                if (r.album.isEmpty()) r.album = toTrad(al?.optString("name") ?: "")
+                if (r.cover == null) al?.optString("picUrl")?.takeIf { it.isNotEmpty() }
+                    ?.let { u ->
+                        r.cover = client.newCall(Request.Builder().url(u).build())
+                            .execute().use { it.body?.bytes() }
+                    }
+                r.sources.add("網易雲")
+            }
+        }
+        if (prefOn("src_kuwo")) runCatching {
+            val text = get("https://search.kuwo.cn/r.s?all=$q&ft=music" +
+                "&itemset=web_2013&client=kt&pn=0&rn=5&rformat=json&encoding=utf8")
+                .replace("'", "\"")
+            val list = JSONObject(text).optJSONArray("abslist")
+            var best: JSONObject? = null; var bestScore = 0.45
+            if (list != null) for (i in 0 until list.length()) {
+                val o = list.getJSONObject(i)
+                val sc = matchScore(title, artist, o.optString("NAME"),
+                    o.optString("ARTIST").replace("&nbsp;", " "))
+                if (sc >= bestScore) { bestScore = sc; best = o }
+            }
+            if (best != null) {
+                if (r.title.isEmpty()) r.title = toTrad(best.optString("NAME"))
+                if (r.artist.isEmpty()) r.artist = toTrad(
+                    best.optString("ARTIST").replace("&nbsp;", " "))
+                if (r.album.isEmpty()) r.album = toTrad(best.optString("ALBUM"))
+                r.sources.add("酷我")
             }
         }
         if (prefOn("src_musicbrainz")) runCatching {

@@ -478,6 +478,14 @@ class MainActivity : AppCompatActivity() {
         settingsCard.addView(section("外觀"))
         settingsCard.addView(fieldView(themeIn))
         settingsCard.addView(opt("dynamic_color", "動態配色"))
+        settingsCard.addView(section("匹配歷史"))
+        val clearBtn = pillButton("清理匹配歷史", deepPink)
+        clearBtn.setOnClickListener {
+            getSharedPreferences("musictag", MODE_PRIVATE).edit()
+                .remove("match_history").apply()
+            status.text = "匹配歷史已清理"
+        }
+        settingsCard.addView(clearBtn)
         settingsCard.addView(section("關於"))
         val checkBtn = pillButton("檢查更新", deepPink)
         checkBtn.setOnClickListener { checkUpdate() }
@@ -620,6 +628,17 @@ class MainActivity : AppCompatActivity() {
                 .setMessage(text.ifEmpty { "讀不到更新日誌" })
                 .setPositiveButton("好", null).show()
         }
+    }
+
+
+    private fun matchHistory(): MutableSet<String> =
+        getSharedPreferences("musictag", MODE_PRIVATE)
+            .getStringSet("match_history", emptySet())?.toMutableSet() ?: mutableSetOf()
+
+    private fun recordMatch(key: String) {
+        val h = matchHistory(); h.add(key)
+        getSharedPreferences("musictag", MODE_PRIVATE).edit()
+            .putStringSet("match_history", h).apply()
     }
 
     private fun prefOn(key: String): Boolean =
@@ -920,6 +939,7 @@ class MainActivity : AppCompatActivity() {
                         val uri = ContentUris.withAppendedId(
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
                         runCatching {
+                            if (song.fileName in matchHistory()) return@runCatching true
                             val tmp = File(cacheDir, "batch-${song.id}.mp3")
                             contentResolver.openInputStream(uri)?.use { input ->
                                 tmp.outputStream().use { input.copyTo(it) }
@@ -950,6 +970,7 @@ class MainActivity : AppCompatActivity() {
                                 tmp.inputStream().use { it.copyTo(out) }
                             } ?: return@runCatching false
                             tmp.delete()
+                            recordMatch(song.fileName)
                             if (r.lyrics.isNotEmpty())
                                 saveLyricsLrc(song.fileName.substringBeforeLast('.')
                                     .ifEmpty { song.title.ifEmpty { r.title } }, r.lyrics, song.path)
@@ -981,11 +1002,11 @@ class MainActivity : AppCompatActivity() {
                         runCatching {
                             val base = song.fileName.substringBeforeLast('.')
                                 .ifEmpty { song.title }
-                            if (base in existing) return@runCatching 2
+                            if (base in existing || song.fileName in matchHistory()) return@runCatching 2
                             val lyrics = lyricsWithHeader(song.title, song.artist, song.album,
                                 fetchLyrics(song.fileName.substringBeforeLast('.'), ""))
                             if (lyrics.isEmpty()) 0
-                            else if (saveLyricsLrc(base, lyrics, song.path) != null) 1 else 0
+                            else if (saveLyricsLrc(base, lyrics, song.path) != null) { recordMatch(song.fileName); 1 } else 0
                         }.getOrDefault(0)
                     }
                 }.awaitAll()

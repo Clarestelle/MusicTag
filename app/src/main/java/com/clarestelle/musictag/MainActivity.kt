@@ -438,18 +438,22 @@ class MainActivity : AppCompatActivity() {
             setText(prefs.getString("sort_by", "歌名")) }
         val themeIn = field("外觀：跟系統/淺色/深色").apply {
             setText(prefs.getString("theme_mode", "跟系統")) }
-        val saveSettingsBtn = pillButton("保存", deepPink)
-        saveSettingsBtn.setOnClickListener {
-            val e = prefs.edit()
+        fun autoSave() {
+            prefs.edit()
                 .putString("lyrics_dir", lyricsDirIn.text.toString().trim().ifEmpty { "MusicTagLyrics" })
                 .putInt("min_sec", minSecIn.text.toString().toIntOrNull() ?: 30)
                 .putInt("parallel", (parallelIn.text.toString().toIntOrNull() ?: 6).coerceIn(1, 16))
                 .putString("sort_by", sortIn.text.toString().trim().ifEmpty { "歌名" })
                 .putString("theme_mode", themeIn.text.toString().trim().ifEmpty { "跟系統" })
-            switches.forEach { (k, v) -> e.putBoolean(k, v.isChecked) }
-            e.apply()
+                .apply()
             applyThemeMode()
-            status.text = "已保存"
+        }
+        listOf(lyricsDirIn, minSecIn, parallelIn, sortIn, themeIn).forEach { f ->
+            f.addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(t: android.text.Editable?) { autoSave() }
+                override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
         }
         settingsCard.addView(section("歌詞"))
         settingsCard.addView(fieldView(lyricsDirIn))
@@ -474,7 +478,6 @@ class MainActivity : AppCompatActivity() {
         settingsCard.addView(section("外觀"))
         settingsCard.addView(fieldView(themeIn))
         settingsCard.addView(opt("dynamic_color", "動態配色"))
-        settingsCard.addView(saveSettingsBtn)
         val settingsScroll = ScrollView(this).apply { addView(settingsCard) }
         pageSettings = settingsScroll; settingsScroll.visibility = android.view.View.GONE
 

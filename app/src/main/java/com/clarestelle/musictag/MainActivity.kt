@@ -1109,7 +1109,7 @@ private fun fetchSources(title: String, artist: String, force: Boolean = false):
             val body = okhttp3.RequestBody.create(
                 "{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\"," +
                 "\"clientVersion\":\"1.20240101.01.00\"}},\"query\":\"$title $artist\"," +
-                "\"params\":\"EgWKAQIIAWoMEA4QChADEAQQCRAF\"}",
+                "\"params\":\"EgWKAQIIAWoMEA4QChADEAQQCRAF\"}".toByteArray(),
                 "application/json".toMediaType())
             val resp = client.newCall(Request.Builder()
                 .url("https://music.youtube.com/youtubei/v1/search" +

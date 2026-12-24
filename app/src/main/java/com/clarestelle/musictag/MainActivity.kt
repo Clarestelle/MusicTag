@@ -28,9 +28,12 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.chip.Chip
+import com.google.android.material.dialog.MaterialAlertDialogBuilderGroup
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
@@ -232,12 +235,35 @@ class MainActivity : AppCompatActivity() {
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id),
                             item.fileName.ifEmpty { "${item.title}.mp3" })
                     }
-                    holder.itemView.setOnLongClickListener {
+                    holder.itemView.setOnLongClickListener { v ->
                         val uri = ContentUris.withAppendedId(
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id)
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "audio/*")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }) }
+                        val options = arrayOf("編輯標籤", "試聽", "多源搜尋標籤/歌詞/封面", "歌曲詳情")
+                        MaterialAlertDialogBuilder(this@MainActivity)
+                            .setTitle(item.title)
+                            .setItems(options) { _, which ->
+                                when (which) {
+                                    0 -> { showPage(1); loadSong(uri,
+                                        item.fileName.ifEmpty { "${item.title}.mp3" }) }
+                                    1 -> runCatching {
+                                        startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(uri, "audio/*")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }) }
+                                    2 -> { showPage(1); loadSong(uri,
+                                        item.fileName.ifEmpty { "${item.title}.mp3" })
+                                        android.os.Handler(mainLooper).postDelayed(
+                                            { searchAll() }, 800) }
+                                    3 -> {
+                                        val sec = (item.durationMs / 1000).toInt()
+                                        MaterialAlertDialogBuilder(this@MainActivity)
+                                            .setTitle("歌曲詳情")
+                                            .setMessage("歌名：${item.title}\n歌手：${item.artist}\n" +
+                                                "專輯：${item.album}\n檔名：${item.fileName}\n" +
+                                                "時長：%d:%02d".format(sec / 60, sec % 60))
+                                            .setPositiveButton("好", null).show()
+                                    }
+                                }
+                            }.show()
                         true
                     }
                 }
@@ -389,6 +415,9 @@ class MainActivity : AppCompatActivity() {
             menu.add(0, 1, 0, "歌曲").setIcon(android.R.drawable.ic_media_play)
             menu.add(0, 2, 1, "編輯").setIcon(android.R.drawable.ic_menu_edit)
             menu.add(0, 3, 2, "設定").setIcon(android.R.drawable.ic_menu_preferences)
+            labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_SELECTED
+            itemPaddingTop = dp(4); itemPaddingBottom = dp(4)
+            minimumHeight = dp(56)
             setOnItemSelectedListener { item -> showPage(item.itemId - 1); true }
         }
 

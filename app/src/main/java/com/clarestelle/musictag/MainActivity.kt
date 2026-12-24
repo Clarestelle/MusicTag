@@ -934,7 +934,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 只抓歌詞（LRCLIB 優先、lyrics.ovh 兜底），批次歌詞不用等標籤源 */
-    private fun fetchLyrics(title: String, artist: String): String {
+    private fun fetchLyrics(rawTitle: String, rawArtist: String): String {
+        var title = rawTitle; var artist = rawArtist
+        if (artist.isEmpty() && title.contains(" - ")) {
+            val parts = title.split(" - ", limit = 2)
+            artist = parts[0].trim(); title = parts[1].trim()
+        }
         var lyrics = ""
         runCatching {
             val t = URLEncoder.encode(title, "UTF-8")
@@ -1061,7 +1066,12 @@ matchScore(title, artist, candTitle, candArtist) >= if (prefOn("strict_match")) 
         return detectedCountry!!
     }
 
-private fun fetchSources(title: String, artist: String, force: Boolean = false): Result {
+private fun fetchSources(rawTitle: String, rawArtist: String, force: Boolean = false): Result {
+        var title = rawTitle; var artist = rawArtist
+        if (artist.isEmpty() && title.contains(" - ")) {
+            val parts = title.split(" - ", limit = 2)
+            artist = parts[0].trim(); title = parts[1].trim()
+        }
         if (force) fetchCache.remove("$title|$artist")
         fetchCache["$title|$artist"]?.let { return it }
         val r = Result()

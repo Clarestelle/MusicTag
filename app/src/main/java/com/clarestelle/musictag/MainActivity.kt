@@ -39,6 +39,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import androidx.core.app.ActivityCompat
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
@@ -56,10 +57,21 @@ import java.util.concurrent.TimeUnit
 class MainActivity : AppCompatActivity() {
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)  // 單一請求整體上限，避免某個源卡住整首歌
         .dispatcher(okhttp3.Dispatcher().apply {
             maxRequests = 32; maxRequestsPerHost = 16
         }).build()
     private val fetchCache = java.util.concurrent.ConcurrentHashMap<String, Result>()
+    // 各來源平行查詢專用執行緒池。不能用 ForkJoin commonPool：阻塞式網路請求會把它餓死
+    private val ioPool = java.util.concurrent.Executors.newCachedThreadPool()
+    // MusicBrainz 要求約每秒 1 次請求，全域排隊遵守
+    private val mbLock = Any()
+    private var mbLastCall = 0L
+    private fun mbWait() = synchronized(mbLock) {
+        val wait = mbLastCall + 1100 - System.currentTimeMillis()
+        if (wait > 0) Thread.sleep(wait)
+        mbLastCall = System.currentTimeMillis()
+    }
 
     private lateinit var status: TextView
     private lateinit var songAdapter: SongAdapter
@@ -481,8 +493,7 @@ class MainActivity : AppCompatActivity() {
         settingsCard.addView(section("匹配歷史"))
         val clearBtn = pillButton("清理匹配歷史", deepPink)
         clearBtn.setOnClickListener {
-            getSharedPreferences("musictag", MODE_PRIVATE).edit()
-                .remove("match_history").apply()
+            clearMatchHistory()
             status.text = "匹配歷史已清理"
         }
         settingsCard.addView(clearBtn)
@@ -631,14 +642,30 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    private fun matchHistory(): MutableSet<String> =
-        getSharedPreferences("musictag", MODE_PRIVATE)
-            .getStringSet("match_history", emptySet())?.toMutableSet() ?: mutableSetOf()
+    // 記憶體內只載入一次；批次時每首歌都查/寫，原本每次都整份重讀重寫（O(n²)，
+    // 且並行時 read-modify-write 會互相覆蓋掉紀錄）
+    private val historySet: MutableSet<String> by lazy {
+        java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply {
+            addAll(getSharedPreferences("musictag", MODE_PRIVATE)
+                .getStringSet("match_history", emptySet()) ?: emptySet())
+        }
+    }
+    private val historyLock = Any()
+
+    private fun matchHistory(): MutableSet<String> = historySet
 
     private fun recordMatch(key: String) {
-        val h = matchHistory(); h.add(key)
+        historySet.add(key)
+        synchronized(historyLock) {
+            getSharedPreferences("musictag", MODE_PRIVATE).edit()
+                .putStringSet("match_history", HashSet(historySet)).apply()
+        }
+    }
+
+    private fun clearMatchHistory() {
+        historySet.clear()
         getSharedPreferences("musictag", MODE_PRIVATE).edit()
-            .putStringSet("match_history", h).apply()
+            .remove("match_history").apply()
     }
 
     private fun prefOn(key: String): Boolean =
@@ -929,59 +956,91 @@ class MainActivity : AppCompatActivity() {
         runBatchTag()
     }
 
+    private fun parallelism(): Int =
+        getSharedPreferences("musictag", MODE_PRIVATE).getInt("parallel", 6).coerceIn(1, 16)
+
+    private fun isTagComplete(tag: org.jaudiotagger.tag.Tag): Boolean =
+        tag.getFirst(FieldKey.TITLE).isNotEmpty() &&
+            tag.getFirst(FieldKey.ARTIST).isNotEmpty() &&
+            tag.getFirst(FieldKey.ALBUM).isNotEmpty() &&
+            tag.firstArtwork != null
+
+    /** 單首補標籤；成功（含「本來就完整」「已匹配過」）回 true */
+    private fun tagOne(song: Song): Boolean {
+        val uri = ContentUris.withAppendedId(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
+        // 副檔名要用真的：jaudiotagger 依副檔名挑解析器，原本一律 .mp3 會讓 m4a/flac 讀寫錯誤
+        val ext = song.fileName.substringAfterLast('.', "").ifEmpty { "mp3" }
+        val tmp = File(cacheDir, "batch-${song.id}.$ext")
+        return try {
+            if (song.fileName in matchHistory()) return true
+            // 先唯讀直接檢查原檔：標籤已完整的歌（通常佔大多數）不必複製整首歌進快取
+            if (song.path.isNotEmpty()) {
+                val direct = File(song.path)
+                if (direct.canRead()) {
+                    val t = runCatching { AudioFileIO.read(direct).tag }.getOrNull()
+                    if (t != null && isTagComplete(t)) return true
+                }
+            }
+            contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { input.copyTo(it) }
+            } ?: return false
+            val audio = AudioFileIO.read(tmp)
+            val tag = audio.tagOrCreateAndSetDefault
+            if (isTagComplete(tag)) return true
+            val r = fetchSources(song.fileName.substringBeforeLast('.'), "")
+            if (r.sources.isEmpty()) return false
+            if (r.title.isNotEmpty()) tag.setField(FieldKey.TITLE, r.title)
+            if (r.artist.isNotEmpty()) tag.setField(FieldKey.ARTIST, r.artist)
+            if (r.album.isNotEmpty()) tag.setField(FieldKey.ALBUM, r.album)
+            if (r.year.isNotEmpty()) tag.setField(FieldKey.YEAR, r.year)
+            if (r.genre.isNotEmpty()) tag.setField(FieldKey.GENRE, r.genre)
+            r.cover?.let { bytes ->
+                val img = File(cacheDir, "cover-${song.id}.jpg").apply { writeBytes(bytes) }
+                try {
+                    tag.deleteArtworkField()
+                    tag.setField(ArtworkFactory.createArtworkFromFile(img))
+                } finally { img.delete() }
+            }
+            audio.commit()
+            contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                tmp.inputStream().use { it.copyTo(out) }
+            } ?: return false
+            recordMatch(song.fileName)
+            if (r.lyrics.isNotEmpty())
+                saveLyricsLrc(song.fileName.substringBeforeLast('.')
+                    .ifEmpty { song.title.ifEmpty { r.title } }, r.lyrics, song.path)
+            true
+        } catch (e: Exception) {
+            false
+        } finally {
+            tmp.delete()
+        }
+    }
+
     private fun runBatchTag() {
-        status.text = "批次補標籤中… 共 ${localSongs.size} 首 "
+        val total = localSongs.size
+        status.text = "批次補標籤中… 共 $total 首 "
         CoroutineScope(Dispatchers.Main).launch {
-            var done = 0; var ok = 0
-            for (chunk in localSongs.chunked(6)) {
-                val results = chunk.map { song ->
+            // 先把 IP 所在國查好，避免第一批歌同時各打一次 ipapi
+            if (prefOn("src_itunes")) withContext(Dispatchers.IO) { ipCountry() }
+            // 滑動視窗並發：任何一首完成就立刻補上下一首，不再 6 首一組互相等最慢的那首
+            val gate = kotlinx.coroutines.sync.Semaphore(parallelism())
+            val done = java.util.concurrent.atomic.AtomicInteger()
+            val okCount = java.util.concurrent.atomic.AtomicInteger()
+            coroutineScope {
+                localSongs.map { song ->
                     async(Dispatchers.IO) {
-                        val uri = ContentUris.withAppendedId(
-                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
-                        runCatching {
-                            if (song.fileName in matchHistory()) return@runCatching true
-                            val tmp = File(cacheDir, "batch-${song.id}.mp3")
-                            contentResolver.openInputStream(uri)?.use { input ->
-                                tmp.outputStream().use { input.copyTo(it) }
-                            } ?: return@runCatching false
-                            val audio = AudioFileIO.read(tmp)
-                            val tag = audio.tagOrCreateAndSetDefault
-                            val complete = tag.getFirst(FieldKey.TITLE).isNotEmpty() &&
-                                tag.getFirst(FieldKey.ARTIST).isNotEmpty() &&
-                                tag.getFirst(FieldKey.ALBUM).isNotEmpty() &&
-                                tag.firstArtwork != null
-                            if (complete) { tmp.delete(); return@runCatching true }
-                            val r = fetchSources(song.fileName.substringBeforeLast('.'), "")
-                            if (r.sources.isEmpty()) { tmp.delete(); return@runCatching false }
-                            if (r.title.isNotEmpty()) tag.setField(FieldKey.TITLE, r.title)
-                            if (r.artist.isNotEmpty()) tag.setField(FieldKey.ARTIST, r.artist)
-                            if (r.album.isNotEmpty()) tag.setField(FieldKey.ALBUM, r.album)
-                            if (r.year.isNotEmpty()) tag.setField(FieldKey.YEAR, r.year)
-                            if (r.genre.isNotEmpty()) tag.setField(FieldKey.GENRE, r.genre)
-                            r.cover?.let { bytes ->
-                                val img = File(cacheDir, "cover-${song.id}.jpg")
-                                    .apply { writeBytes(bytes) }
-                                tag.deleteArtworkField()
-                                tag.setField(ArtworkFactory.createArtworkFromFile(img))
-                                img.delete()
-                            }
-                            audio.commit()
-                            contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                                tmp.inputStream().use { it.copyTo(out) }
-                            } ?: return@runCatching false
-                            tmp.delete()
-                            recordMatch(song.fileName)
-                            if (r.lyrics.isNotEmpty())
-                                saveLyricsLrc(song.fileName.substringBeforeLast('.')
-                                    .ifEmpty { song.title.ifEmpty { r.title } }, r.lyrics, song.path)
-                            true
-                        }.getOrDefault(false)
+                        val ok = gate.withPermit { tagOne(song) }
+                        if (ok) okCount.incrementAndGet()
+                        val d = done.incrementAndGet()
+                        if (d % 3 == 0 || d == total) withContext(Dispatchers.Main) {
+                            status.text = "批次補標籤中… $d/$total（成功 ${okCount.get()}）"
+                        }
                     }
                 }.awaitAll()
-                done += results.size; ok += results.count { it }
-                status.text = "批次補標籤中… $done/${localSongs.size}（成功 $ok）"
             }
-            status.text = "批次完成 成功 $ok/${localSongs.size}，歌詞在 Download/${lyricsDir()} "
+            status.text = "批次完成 成功 ${okCount.get()}/$total，歌詞在 Download/${lyricsDir()} "
         }
     }
 
@@ -995,29 +1054,36 @@ class MainActivity : AppCompatActivity() {
             val unique = localSongs.distinctBy {
                 it.fileName.substringBeforeLast('.').ifEmpty { it.title } }
             val merged = localSongs.size - unique.size
-            var done = 0; var added = 0; var skipped = 0; var failed = 0
-            for (chunk in unique.chunked(8)) {
-                val results = chunk.map { song ->
+            val total = unique.size
+            val gate = kotlinx.coroutines.sync.Semaphore(parallelism())
+            val done = java.util.concurrent.atomic.AtomicInteger()
+            val added = java.util.concurrent.atomic.AtomicInteger()
+            val skipped = java.util.concurrent.atomic.AtomicInteger()
+            val failed = java.util.concurrent.atomic.AtomicInteger()
+            coroutineScope {
+                unique.map { song ->
                     async(Dispatchers.IO) {
-                        runCatching {
-                            val base = song.fileName.substringBeforeLast('.')
-                                .ifEmpty { song.title }
-                            if (base in existing || song.fileName in matchHistory()) return@runCatching 2
-                            val lyrics = lyricsWithHeader(song.title, song.artist, song.album,
-                                fetchLyrics(song.fileName.substringBeforeLast('.'), ""))
-                            if (lyrics.isEmpty()) 0
-                            else if (saveLyricsLrc(base, lyrics, song.path) != null) { recordMatch(song.fileName); 1 } else 0
-                        }.getOrDefault(0)
+                        val code = gate.withPermit {
+                            runCatching {
+                                val base = song.fileName.substringBeforeLast('.')
+                                    .ifEmpty { song.title }
+                                if (base in existing || song.fileName in matchHistory()) return@runCatching 2
+                                val lyrics = lyricsWithHeader(song.title, song.artist, song.album,
+                                    fetchLyrics(song.fileName.substringBeforeLast('.'), ""))
+                                if (lyrics.isEmpty()) 0
+                                else if (saveLyricsLrc(base, lyrics, song.path) != null) { recordMatch(song.fileName); 1 } else 0
+                            }.getOrDefault(0)
+                        }
+                        when (code) { 1 -> added; 2 -> skipped; else -> failed }.incrementAndGet()
+                        val d = done.incrementAndGet()
+                        if (d % 3 == 0 || d == total) withContext(Dispatchers.Main) {
+                            status.text = "批次匹配歌詞中… $d/$total（新增 ${added.get()}、已有 ${skipped.get()}）"
+                        }
                     }
                 }.awaitAll()
-                done += results.size
-                added += results.count { it == 1 }
-                skipped += results.count { it == 2 }
-                failed += results.count { it == 0 }
-                status.text = "批次匹配歌詞中… $done/${unique.size}（新增 $added、已有 $skipped）"
             }
-            status.text = "歌詞批次完成 新增 $added、已有跳過 $skipped、" +
-                "沒找到 $failed" + (if (merged > 0) "、同名合併 $merged" else "") +
+            status.text = "歌詞批次完成 新增 ${added.get()}、已有跳過 ${skipped.get()}、" +
+                "沒找到 ${failed.get()}" + (if (merged > 0) "、同名合併 $merged" else "") +
                 "，在 Download/${lyricsDir()} "
         }
     }
@@ -1233,157 +1299,201 @@ matchScore(title, artist, candTitle, candArtist) >= if (prefOn("strict_match")) 
         return detectedCountry!!
     }
 
-private fun fetchSources(rawTitle: String, rawArtist: String, force: Boolean = false): Result {
-        var title = rawTitle; var artist = rawArtist
-        if (artist.isEmpty() && title.contains(" - ")) {
-            val parts = title.split(" - ", limit = 2)
-            artist = parts[0].trim(); title = parts[1].trim()
+    /** 單一來源的查詢結果；各來源平行查完後，依固定優先順序合併（與原本依序填入的結果一致） */
+    private class Part(var title: String = "", var artist: String = "", var album: String = "",
+                       var year: String = "", var genre: String = "", var track: String = "",
+                       var coverUrl: String = "", var source: String = "")
+
+    private fun <T> bg(block: () -> T): java.util.concurrent.CompletableFuture<T> =
+        java.util.concurrent.CompletableFuture.supplyAsync({ block() }, ioPool)
+
+    private fun fetchCover(url: String): ByteArray? = runCatching {
+        client.newCall(Request.Builder().url(url).build()).execute().use { it.body?.bytes() }
+    }.getOrNull()
+
+    private fun <T> java.util.concurrent.CompletableFuture<T>.await(sec: Long = 30): T? =
+        runCatching { get(sec, TimeUnit.SECONDS) }.getOrNull()
+
+    private fun fetchSources(rawTitle: String, rawArtist: String, force: Boolean = false): Result {
+        var title0 = rawTitle; var artist0 = rawArtist
+        if (artist0.isEmpty() && title0.contains(" - ")) {
+            val parts = title0.split(" - ", limit = 2)
+            artist0 = parts[0].trim(); title0 = parts[1].trim()
         }
+        val title = title0; val artist = artist0
         if (force) fetchCache.remove("$title|$artist")
         fetchCache["$title|$artist"]?.let { return it }
         val r = Result()
-        val lyricsFuture = java.util.concurrent.CompletableFuture.supplyAsync {
-            fetchLyrics(title, artist) }
+        val lyricsFuture = bg { fetchLyrics(title, artist) }
         val q = URLEncoder.encode("$title $artist", "UTF-8")
-        if (prefOn("src_itunes")) runCatching {
-            // 台灣源保繁中＋IP 所在國＋美國全球源，三邊候選一起評分
-            val countries = linkedSetOf("TW", ipCountry(), "US")
-            var best: JSONObject? = null; var bestScore = 0.45; var bestCountry = ""
-            for (cc in countries) {
-                val arr = runCatching {
-                    JSONObject(get("https://itunes.apple.com/search?term=$q&media=music" +
-                        "&limit=10&country=$cc" + if (cc == "TW") "&lang=zh_tw" else ""))
-                        .getJSONArray("results")
-                }.getOrNull() ?: continue
+
+        // ── 第一層：主要來源全部同時查 ──────────────────────────────
+        val itunesF = if (prefOn("src_itunes")) bg {
+            runCatching {
+                // 台灣源保繁中＋IP 所在國＋美國全球源，三邊候選一起評分（三個國家同時查）
+                val countries = linkedSetOf("TW", ipCountry(), "US")
+                val calls = countries.map { cc -> cc to bg {
+                    runCatching {
+                        JSONObject(get("https://itunes.apple.com/search?term=$q&media=music" +
+                            "&limit=10&country=$cc" + if (cc == "TW") "&lang=zh_tw" else ""))
+                            .getJSONArray("results")
+                    }.getOrNull()
+                } }
+                var best: JSONObject? = null; var bestScore = 0.45; var bestCountry = ""
+                for ((cc, f) in calls) {
+                    val arr = f.await() ?: continue
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val sc = matchScore(title, artist, o.optString("trackName"),
+                            o.optString("artistName")) + if (cc == "TW") 0.03 else 0.0
+                        if (sc >= bestScore) { bestScore = sc; best = o; bestCountry = cc }
+                    }
+                }
+                best?.let { o ->
+                    Part(title = o.optString("trackName"), artist = o.optString("artistName"),
+                        album = o.optString("collectionName"),
+                        year = o.optString("releaseDate").take(4),
+                        genre = o.optString("primaryGenreName"),
+                        track = o.optInt("trackNumber", 0).let { if (it > 0) it.toString() else "" },
+                        coverUrl = o.optString("artworkUrl100").replace("100x100", "600x600"),
+                        source = "iTunes $bestCountry")
+                }
+            }.getOrNull()
+        } else null
+
+        val deezerF = if (prefOn("src_deezer")) bg {
+            runCatching {
+                val arr = JSONObject(get("https://api.deezer.com/search?q=$q&limit=10"))
+                    .getJSONArray("data")
+                var best: JSONObject? = null; var bestScore = 0.45
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    val sc = matchScore(title, artist, o.optString("trackName"),
-                        o.optString("artistName")) + if (cc == "TW") 0.03 else 0.0
-                    if (sc >= bestScore) { bestScore = sc; best = o; bestCountry = cc }
+                    val sc = matchScore(title, artist, o.optString("title"),
+                        o.getJSONObject("artist").optString("name"))
+                    if (sc >= bestScore) { bestScore = sc; best = o }
                 }
-            }
-            if (best != null) {
-                val o = best
-                r.title = o.optString("trackName"); r.artist = o.optString("artistName")
-                r.album = o.optString("collectionName")
-                r.year = o.optString("releaseDate").take(4)
-                r.genre = o.optString("primaryGenreName")
-                val tn = o.optInt("trackNumber", 0)
-                if (tn > 0) r.track = tn.toString()
-                val art = o.optString("artworkUrl100").replace("100x100", "600x600")
-                if (art.isNotEmpty()) r.cover = client.newCall(Request.Builder().url(art).build())
-                    .execute().use { it.body?.bytes() }
-                r.sources.add("iTunes $bestCountry")
-            }
-        }
-        if (prefOn("src_deezer")) runCatching {
-            val arr = JSONObject(get("https://api.deezer.com/search?q=$q&limit=10")).getJSONArray("data")
-            var best: JSONObject? = null; var bestScore = 0.45
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val sc = matchScore(title, artist, o.optString("title"),
-                    o.getJSONObject("artist").optString("name"))
-                if (sc >= bestScore) { bestScore = sc; best = o }
-            }
-            if (best != null) {
-                val o = best
-                if (r.title.isEmpty()) r.title = o.optString("title")
-                if (r.artist.isEmpty()) r.artist = o.getJSONObject("artist").optString("name")
-                val alb = o.getJSONObject("album")
-                if (r.album.isEmpty()) r.album = alb.optString("title")
-                if (r.cover == null) alb.optString("cover_big").takeIf { it.isNotEmpty() }?.let { u ->
-                    r.cover = client.newCall(Request.Builder().url(u).build())
-                        .execute().use { it.body?.bytes() }
+                best?.let { o ->
+                    val alb = o.getJSONObject("album")
+                    Part(title = o.optString("title"),
+                        artist = o.getJSONObject("artist").optString("name"),
+                        album = alb.optString("title"),
+                        coverUrl = alb.optString("cover_big"), source = "Deezer")
                 }
-                r.sources.add("Deezer")
-            }
-        }
-        if (prefOn("src_spotify")) runCatching {
-            val html = get("https://open.spotify.com/search/" +
-                URLEncoder.encode("$title $artist", "UTF-8") + "/tracks")
-            val name = Regex("\"name\":\"([^\"]+)\",\"type\":\"track\"")
-                .find(html)?.groupValues?.get(1)
-            val img = Regex("https://i\\.scdn\\.co/image/[a-z0-9]+").find(html)?.value
-            if (name != null && acceptMatch(title, artist, name, artist)) {
-                if (r.title.isEmpty()) r.title = name
-                if (r.cover == null && img != null)
-                    r.cover = client.newCall(Request.Builder().url(img).build())
-                        .execute().use { it.body?.bytes() }
-                r.sources.add("Spotify")
-            }
-        }
-        if (prefOn("src_youtube")) runCatching {
-            val html = get("https://music.youtube.com/search?q=" +
-                URLEncoder.encode("$title $artist", "UTF-8"))
-            val ct = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"([^\"]+)\"")
-                .find(html)?.groupValues?.get(1)
-            if (ct != null && acceptMatch(title, artist, ct, artist)) {
-                if (r.title.isEmpty()) r.title = ct
-                r.sources.add("YouTube Music")
-            }
-        }
-        if (prefOn("src_netease")) runCatching {
-            val songs = JSONObject(get(
-                "https://music.163.com/api/cloudsearch/pc?s=$q&type=1&limit=5"))
-                .optJSONObject("result")?.optJSONArray("songs")
-            var best: JSONObject? = null; var bestScore = 0.45
-            if (songs != null) for (i in 0 until songs.length()) {
-                val o = songs.getJSONObject(i)
-                val ar = o.optJSONArray("ar")?.optJSONObject(0)?.optString("name") ?: ""
-                val sc = matchScore(title, artist, o.optString("name"), ar)
-                if (sc >= bestScore) { bestScore = sc; best = o }
-            }
-            if (best != null) {
-                if (r.title.isEmpty()) r.title = toTrad(best.optString("name"))
-                val ar = best.optJSONArray("ar")?.optJSONObject(0)?.optString("name") ?: ""
-                if (r.artist.isEmpty() && ar.isNotEmpty()) r.artist = toTrad(ar)
-                val al = best.optJSONObject("al")
-                if (r.album.isEmpty()) r.album = toTrad(al?.optString("name") ?: "")
-                if (r.cover == null) al?.optString("picUrl")?.takeIf { it.isNotEmpty() }
-                    ?.let { u ->
-                        r.cover = client.newCall(Request.Builder().url(u).build())
-                            .execute().use { it.body?.bytes() }
-                    }
-                r.sources.add("網易雲")
-            }
-        }
-        if (prefOn("src_kuwo")) runCatching {
-            val text = get("https://search.kuwo.cn/r.s?all=$q&ft=music" +
-                "&itemset=web_2013&client=kt&pn=0&rn=5&rformat=json&encoding=utf8")
-                .replace("'", "\"")
-            val list = JSONObject(text).optJSONArray("abslist")
-            var best: JSONObject? = null; var bestScore = 0.45
-            if (list != null) for (i in 0 until list.length()) {
-                val o = list.getJSONObject(i)
-                val sc = matchScore(title, artist, o.optString("NAME"),
-                    o.optString("ARTIST").replace("&nbsp;", " "))
-                if (sc >= bestScore) { bestScore = sc; best = o }
-            }
-            if (best != null) {
-                if (r.title.isEmpty()) r.title = toTrad(best.optString("NAME"))
-                if (r.artist.isEmpty()) r.artist = toTrad(
-                    best.optString("ARTIST").replace("&nbsp;", " "))
-                if (r.album.isEmpty()) r.album = toTrad(best.optString("ALBUM"))
-                r.sources.add("酷我")
-            }
-        }
-        if (prefOn("src_musicbrainz")) runCatching {
-            val mq = URLEncoder.encode("recording:\"$title\" AND artist:\"$artist\"", "UTF-8")
-            val arr = JSONObject(get(
-                "https://musicbrainz.org/ws/2/recording/?query=$mq&fmt=json&limit=1"))
-                .getJSONArray("recordings")
-            if (arr.length() > 0) {
-                val o = arr.getJSONObject(0)
-                if (r.title.isEmpty()) r.title = o.optString("title")
-                o.optJSONArray("releases")?.optJSONObject(0)?.let {
-                    if (r.album.isEmpty()) r.album = it.optString("title")
-                    if (r.year.isEmpty()) r.year = it.optString("date").take(4)
+            }.getOrNull()
+        } else null
+
+        val neteaseF = if (prefOn("src_netease")) bg {
+            runCatching {
+                val songs = JSONObject(get(
+                    "https://music.163.com/api/cloudsearch/pc?s=$q&type=1&limit=5"))
+                    .optJSONObject("result")?.optJSONArray("songs")
+                var best: JSONObject? = null; var bestScore = 0.45
+                if (songs != null) for (i in 0 until songs.length()) {
+                    val o = songs.getJSONObject(i)
+                    val ar = o.optJSONArray("ar")?.optJSONObject(0)?.optString("name") ?: ""
+                    val sc = matchScore(title, artist, o.optString("name"), ar)
+                    if (sc >= bestScore) { bestScore = sc; best = o }
                 }
-                r.sources.add("MusicBrainz")
-            }
+                best?.let { b ->
+                    val ar = b.optJSONArray("ar")?.optJSONObject(0)?.optString("name") ?: ""
+                    val al = b.optJSONObject("al")
+                    Part(title = toTrad(b.optString("name")), artist = toTrad(ar),
+                        album = toTrad(al?.optString("name") ?: ""),
+                        coverUrl = al?.optString("picUrl") ?: "", source = "網易雲")
+                }
+            }.getOrNull()
+        } else null
+
+        val kuwoF = if (prefOn("src_kuwo")) bg {
+            runCatching {
+                val text = get("https://search.kuwo.cn/r.s?all=$q&ft=music" +
+                    "&itemset=web_2013&client=kt&pn=0&rn=5&rformat=json&encoding=utf8")
+                    .replace("'", "\"")
+                val list = JSONObject(text).optJSONArray("abslist")
+                var best: JSONObject? = null; var bestScore = 0.45
+                if (list != null) for (i in 0 until list.length()) {
+                    val o = list.getJSONObject(i)
+                    val sc = matchScore(title, artist, o.optString("NAME"),
+                        o.optString("ARTIST").replace("&nbsp;", " "))
+                    if (sc >= bestScore) { bestScore = sc; best = o }
+                }
+                best?.let { b ->
+                    Part(title = toTrad(b.optString("NAME")),
+                        artist = toTrad(b.optString("ARTIST").replace("&nbsp;", " ")),
+                        album = toTrad(b.optString("ALBUM")), source = "酷我")
+                }
+            }.getOrNull()
+        } else null
+
+        // 依優先順序把一個來源填進 r（只補空欄位）
+        var coverUrl = ""
+        fun merge(p: Part?) {
+            if (p == null) return
+            if (r.title.isEmpty()) r.title = p.title
+            if (r.artist.isEmpty()) r.artist = p.artist
+            if (r.album.isEmpty()) r.album = p.album
+            if (r.year.isEmpty()) r.year = p.year
+            if (r.genre.isEmpty()) r.genre = p.genre
+            if (r.track.isEmpty()) r.track = p.track
+            if (coverUrl.isEmpty()) coverUrl = p.coverUrl
+            r.sources.add(p.source)
         }
-        r.lyrics = runCatching {
-            lyricsFuture.get(15, TimeUnit.SECONDS) }.getOrDefault("")
+        merge(itunesF?.await())
+        merge(deezerF?.await())
+        merge(neteaseF?.await())
+        merge(kuwoF?.await())
+
+        // ── 第二層：備援來源，主要來源已經湊齊就完全不打（省掉兩個很重的網頁抓取）──
+        // 封面有網址了就先開始下載，和備援查詢重疊
+        val earlyCover = coverUrl
+        var coverF = if (earlyCover.isNotEmpty()) bg { fetchCover(earlyCover) } else null
+        val spotifyF = if (prefOn("src_spotify") && (r.title.isEmpty() || coverUrl.isEmpty())) bg {
+            runCatching {
+                val html = get("https://open.spotify.com/search/" +
+                    URLEncoder.encode("$title $artist", "UTF-8") + "/tracks")
+                val name = Regex("\"name\":\"([^\"]+)\",\"type\":\"track\"")
+                    .find(html)?.groupValues?.get(1)
+                val img = Regex("https://i\\.scdn\\.co/image/[a-z0-9]+").find(html)?.value
+                if (name != null && acceptMatch(title, artist, name, artist))
+                    Part(title = name, coverUrl = img ?: "", source = "Spotify")
+                else null
+            }.getOrNull()
+        } else null
+        val youtubeF = if (prefOn("src_youtube") && r.title.isEmpty()) bg {
+            runCatching {
+                val html = get("https://music.youtube.com/search?q=" +
+                    URLEncoder.encode("$title $artist", "UTF-8"))
+                val ct = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"([^\"]+)\"")
+                    .find(html)?.groupValues?.get(1)
+                if (ct != null && acceptMatch(title, artist, ct, artist))
+                    Part(title = ct, source = "YouTube Music")
+                else null
+            }.getOrNull()
+        } else null
+        // MusicBrainz 只會補空的歌名/專輯/年份，而且限速每秒 1 次，所以只在真的缺資料時才問
+        val mbF = if (prefOn("src_musicbrainz") &&
+            (r.title.isEmpty() || r.album.isEmpty() || r.year.isEmpty())) bg {
+            runCatching {
+                mbWait()
+                val mq = URLEncoder.encode("recording:\"$title\" AND artist:\"$artist\"", "UTF-8")
+                val arr = JSONObject(get(
+                    "https://musicbrainz.org/ws/2/recording/?query=$mq&fmt=json&limit=1"))
+                    .getJSONArray("recordings")
+                if (arr.length() > 0) {
+                    val o = arr.getJSONObject(0)
+                    val rel = o.optJSONArray("releases")?.optJSONObject(0)
+                    Part(title = o.optString("title"), album = rel?.optString("title") ?: "",
+                        year = rel?.optString("date")?.take(4) ?: "", source = "MusicBrainz")
+                } else null
+            }.getOrNull()
+        } else null
+        merge(spotifyF?.await())
+        merge(youtubeF?.await())
+        merge(mbF?.await())
+
+        if (coverF == null && coverUrl.isNotEmpty()) { val cu = coverUrl; coverF = bg { fetchCover(cu) } }
+        r.cover = coverF?.await()
+        r.lyrics = lyricsFuture.await(15) ?: ""
         if (r.lyrics.isNotEmpty() && prefOn("lyrics_header")) r.lyrics = lyricsWithHeader(
             r.title.ifEmpty { title }, r.artist.ifEmpty { artist }, r.album, r.lyrics)
         if (r.lyrics.isNotEmpty()) r.sources.add("LRCLIB")
